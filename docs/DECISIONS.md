@@ -1,0 +1,16 @@
+# Decisions
+
+| Date | Decision | Reason |
+|---|---|---|
+| 2026-10-26 | Keep the supplied React/Vite/FastAPI/SQLite architecture | Matches P0, preserves a single-container deployment |
+| 2026-10-26 | Offline mock defaults and zero live-attempt cap | Credentials and credit units have not been verified |
+| 2026-10-26 | Mock STT needs a known SHA or explicit fixture filename; mock TTS is a labelled beep | Unknown audio must not appear successfully transcribed; mock success must not imply real speech |
+| 2026-10-26 | WAV default; Shivani provisional; no inline audio tags yet | MP3 and voice quality require live checks/listeners |
+| 2026-10-26 | Strict Decimal number parsing; integer ledger amounts, half days only | Avoid monetary rounding ambiguity; fail closed on unsupported fractions |
+| 2026-10-26 | Serialize per-profile turns and SQLite writes; one server worker | Prevent double confirmation and competing chains; distributed locking is future work |
+| 2026-10-26 | Button void requests prepare a confirmation rather than writing immediately | The product's explicit-confirmation principle also applies to undo |
+| 2026-10-26 | Different utterances invalidate earlier pending confirmations | Avoid invisible stale batches committing after an ambiguous new utterance |
+| 2026-10-26 | Fail configuration early for dual pass and LLM fallback | Cross-pass gates and the fallback provider are not implemented; no silent ignored flags |
+| 2026-10-26 | Keep TTS cache inside each profile, sign media for five minutes | Full-profile purge can remove all private generated artifacts |
+| 2026-10-26 | System Devanagari font initially | Avoid CDN traffic; self-hosted Noto subset remains on the device-validation backlog |
+| 2026-10-26 | Approved unsandboxed shell commands for this session | Windows sandbox provisioning fails before process launch; no global security config was changed |

@@ -1,0 +1,24 @@
+services:
+  hisaab:
+    image: hisaab:dev
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      GNANI_MOCK: ${GNANI_MOCK:-1}
+      GNANI_API_KEY: ${GNANI_API_KEY:-}
+      GNANI_BASE_URL: ${GNANI_BASE_URL:-https://api.vachana.ai}
+      CREDIT_CALL_BUDGET: ${CREDIT_CALL_BUDGET:-0}
+      DEMO_ACCESS_CODE: ${DEMO_ACCESS_CODE:-}
+      TTS_VOICE: ${TTS_VOICE:-Shivani}
+      TTS_CONTAINER: ${TTS_CONTAINER:-wav}
+      STT_LANGUAGE: ${STT_LANGUAGE:-hi-IN}
+      STT_DUAL_PASS: ${STT_DUAL_PASS:-0}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173}
+      DATA_DIR: /data
+      DB_URL: sqlite:////data/hisaab.db
+    volumes:
+      - hisaab-data:/data
+    restart: unless-stopped
+volumes:
+  hisaab-data:
