@@ -1,0 +1,427 @@
+import asyncio
+import hashlib
+import hmac
+import json
+import shutil
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import httpx
+from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import insert, select, update
+
+from app.api.media import MediaSigner
+from app.api.schemas import ConfirmInput, ProfileInput
+from app.audio.convert import AudioError, convert_to_wav
+from app.config import Settings
+from app.gnani.credits import CallBudget
+from app.gnani.errors import SpeechError
+from app.gnani.stt import STT
+from app.gnani.transport import Transport
+from app.gnani.tts import TTS
+from app.ledger.models import utterances
+from app.ledger.service import Ledger, now, uid
+from app.nlu import templates_hi as phrases
+from app.nlu.normalize import normalize
+from app.nlu.parse import ParseResult, fill_field, parse
+
+
+def create_app(settings: Settings | None = None):
+    cfg = settings or Settings()
+
+    @asynccontextmanager
+    async def lifespan(app):
+        cfg.data_dir.mkdir(parents=True, exist_ok=True)
+        app.state.ledger = Ledger(cfg.db_url)
+        app.state.signer = MediaSigner(cfg.data_dir)
+        app.state.budget = CallBudget(cfg.data_dir / "usage.db", cfg.credit_call_budget)
+        app.state.locks = {}
+        async with httpx.AsyncClient(
+            base_url=cfg.gnani_base_url, headers={"X-API-Key-ID": cfg.gnani_api_key}
+        ) as client:
+            transport = Transport(client, app.state.budget)
+            app.state.transport = transport
+            app.state.stt, app.state.tts = STT(cfg, transport), TTS(cfg, transport)
+            yield
+        app.state.ledger.engine.dispose()
+
+    app = FastAPI(title="Hisaab", version="0.1.0", lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cfg.allowed_origins.split(","),
+        allow_methods=["GET", "POST", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+    bearer = HTTPBearer(auto_error=False)
+
+    def worker(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+        identity = app.state.ledger.authenticate(credentials.credentials) if credentials else None
+        if not identity:
+            raise HTTPException(401, "profile_required")
+        return identity
+
+    def lock(identity):
+        return app.state.locks.setdefault(identity, asyncio.Lock())
+
+    def mark(utterance_id, **fields):
+        with app.state.ledger.transaction() as conn:
+            conn.execute(update(utterances).where(utterances.c.id == utterance_id).values(**fields))
+
+    async def reply(identity, state, text, **extra):
+        result = dict(
+            state=state,
+            reply_text=text,
+            reply_audio_url=None,
+            ops_preview=[],
+            retry_allowed=False,
+            mock=cfg.gnani_mock,
+        )
+        result.update(extra)
+        try:
+            speech = await app.state.tts.synthesize(text, cfg.data_dir / "profiles" / identity / "tts")
+            result["reply_audio_url"] = app.state.signer.url(speech.path)
+        except (SpeechError, ValueError):
+            result["audio_unavailable"] = True
+        return result
+
+    async def confirmed(identity, batch, yes):
+        _, pending = app.state.ledger.state(identity)
+        app.state.ledger.confirm(identity, batch, yes)
+        text = (
+            phrases.REJECTED
+            if not yes
+            else phrases.UNDONE
+            if "target" in pending
+            else (phrases.SAVED + " " + phrases.balance(app.state.ledger.employers(identity)))
+        )
+        return await reply(
+            identity,
+            "COMMITTED" if yes else "REJECTED",
+            text,
+            balance_snapshot=app.state.ledger.employers(identity),
+        )
+
+    async def handle(identity, utterance_id, transcript, sha):
+        ledger = app.state.ledger
+        state, pending = ledger.state(identity)
+        text = normalize(transcript)
+        result = parse(transcript, employers=[e["name"] for e in ledger.employers(identity)])
+        if state in {"AWAITING_CONFIRM", "AWAITING_UNDO_CONFIRM"}:
+            if text == "गलत":
+                result = ParseResult(intent="CONFIRM_NO")
+            if result.intent in {"CONFIRM_YES", "CONFIRM_NO"}:
+                response = await confirmed(identity, pending["batch_id"], result.intent == "CONFIRM_YES")
+                mark(utterance_id, status="PARSED")
+                return response
+            # A different turn invalidates the old buttons immediately; an ambiguous new turn
+            # must never leave an invisible batch that a later yes could accidentally commit.
+            ledger.set_state(identity, "IDLE", {})
+            if pending.get("utterance_id"):
+                mark(pending["utterance_id"], status="REJECTED")
+        elif state == "AWAITING_CLARIFICATION":
+            try:
+                result = fill_field(
+                    ParseResult.model_validate(pending["result"]), pending["field"], transcript
+                )
+            except ValueError:
+                attempts = pending.get("attempts", 0) + 1
+                ledger.set_state(
+                    identity, "IDLE" if attempts >= 2 else state, {**pending, "attempts": attempts}
+                )
+                return await reply(
+                    identity,
+                    "NEEDS_CLARIFICATION",
+                    phrases.AGAIN if attempts >= 2 else phrases.ASK[pending["field"]],
+                    utterance_id=utterance_id,
+                )
+        mark(utterance_id, parse_json=result.model_dump_json(), status="PARSED")
+        if result.flags:
+            return await reply(
+                identity,
+                "NEEDS_CLARIFICATION",
+                phrases.HOURS if "hours_unsupported" in result.flags else phrases.AGAIN,
+                utterance_id=utterance_id,
+            )
+        if result.intent in {"QUERY_ALL", "QUERY_BALANCE"}:
+            employers = ledger.employers(identity)
+            if result.intent == "QUERY_BALANCE":
+                if not result.query:
+                    return await reply(identity, "NEEDS_CLARIFICATION", phrases.ASK["employer"])
+                employers = [e for e in employers if normalize(e["name"]) == normalize(result.query)]
+            return await reply(identity, "ANSWERED", phrases.balance(employers), balance_snapshot=employers)
+        if result.intent == "UNDO_LAST":
+            try:
+                batch = ledger.prepare_void(identity)
+            except ValueError:
+                return await reply(identity, "ANSWERED", phrases.EMPTY)
+            _, undo = ledger.state(identity)
+            target = undo["target"]
+            employer = next(e["name"] for e in ledger.employers(identity) if e["id"] == target["employer_id"])
+            op = dict(
+                kind=target["kind"],
+                employer=employer,
+                date=target["work_date"],
+                days=target["days"],
+                rate_inr=target["rate_inr"],
+                amount_inr=target["amount_inr"],
+            )
+            return await reply(
+                identity,
+                "AWAITING_CONFIRM",
+                phrases.UNDO_ASK + phrases.preview([op]),
+                batch_id=batch,
+                utterance_id=utterance_id,
+            )
+        if result.intent != "ADD_ENTRIES":
+            return await reply(identity, "NEEDS_CLARIFICATION", phrases.AGAIN, utterance_id=utterance_id)
+        if result.missing:
+            field = result.missing[0]
+            ledger.set_state(
+                identity, "AWAITING_CLARIFICATION", dict(result=result.model_dump(), field=field)
+            )
+            return await reply(identity, "NEEDS_CLARIFICATION", phrases.ASK[field], utterance_id=utterance_id)
+        # Reject fractional days other than halves and invalid zero values before read-back.
+        if any(
+            op["kind"] == "WORK" and (op["days"] <= 0 or op["days"] * 2 % 1 or op["rate_inr"] <= 0)
+            for op in result.ops
+        ):
+            return await reply(identity, "NEEDS_CLARIFICATION", phrases.AGAIN, utterance_id=utterance_id)
+        warning = phrases.REPLACED if state in {"AWAITING_CONFIRM", "AWAITING_UNDO_CONFIRM"} else ""
+        if any(
+            op["kind"] == "WORK"
+            and (not 100 <= op["rate_inr"] <= 3000 or op["days"] > 31)
+            or op.get("amount_inr", 0) > 100000
+            for op in result.ops
+        ):
+            warning += phrases.SAFETY
+        batch = ledger.prepare(identity, result.ops, sha, utterance_id)
+        mark(utterance_id, status="AWAITING_CONFIRM")
+        return await reply(
+            identity,
+            "AWAITING_CONFIRM",
+            warning + phrases.preview(result.ops),
+            batch_id=batch,
+            utterance_id=utterance_id,
+            transcript=transcript,
+            **{"ops_preview": result.ops},
+        )
+
+    async def process(identity, record):
+        original = Path(record["audio_path"])
+        converted = original.with_suffix(".wav")
+        try:
+            duration = await convert_to_wav(original, converted)
+            result = await app.state.stt.transcribe(converted.read_bytes(), record["original_filename"])
+            mark(
+                record["id"],
+                duration_ms=duration,
+                stt_verbatim=result.text,
+                stt_request_id=result.request_id,
+                status="TRANSCRIBED",
+            )
+            return await handle(identity, record["id"], result.text, record["audio_sha256"])
+        except (SpeechError, AudioError) as exc:
+            mark(record["id"], status="FAILED")
+            return await reply(
+                identity,
+                "ERROR",
+                phrases.FAILED,
+                utterance_id=record["id"],
+                retry_allowed=isinstance(exc, SpeechError),
+                error_code=str(exc),
+            )
+
+    @app.get("/api/health")
+    def health():
+        return dict(
+            version="0.1.0",
+            mock=cfg.gnani_mock,
+            call_budget_left=app.state.budget.remaining,
+            provider_credit_balance=None,
+            stt="mock" if cfg.gnani_mock else "not_probed",
+            tts="mock" if cfg.gnani_mock else "not_probed",
+            degraded=app.state.transport.failures >= 5,
+            confirm_by_voice=cfg.confirm_by_voice,
+        )
+
+    @app.post("/api/profile", status_code=201)
+    def profile(body: ProfileInput):
+        if cfg.demo_access_code and not hmac.compare_digest(body.access_code, cfg.demo_access_code):
+            raise HTTPException(403, "access_code_required")
+        identity, token = app.state.ledger.create_profile(body.display_name)
+        return dict(worker_id=identity, token=token)
+
+    @app.post("/api/utterance")
+    async def utterance(audio: UploadFile = File(...), identity=Depends(worker)):
+        async with lock(identity):
+            with app.state.ledger.engine.connect() as conn:
+                count = len(
+                    conn.execute(
+                        select(utterances.c.id).where(
+                            utterances.c.worker_id == identity,
+                            utterances.c.created_at >= now().date().isoformat(),
+                        )
+                    ).all()
+                )
+            if count >= cfg.profile_daily_limit:
+                raise HTTPException(429, "daily_limit")
+            content = await audio.read(8 * 1024 * 1024 + 1)
+            if not content or len(content) > 8 * 1024 * 1024:
+                raise HTTPException(413, "audio_size")
+            utterance_id = uid()
+            directory = cfg.data_dir / "profiles" / identity / "audio"
+            directory.mkdir(parents=True, exist_ok=True)
+            path = directory / f"{utterance_id}.original"
+            path.write_bytes(content)
+            sha = hashlib.sha256(content).hexdigest()
+            record = dict(
+                id=utterance_id,
+                worker_id=identity,
+                audio_path=str(path),
+                audio_sha256=sha,
+                status="RECEIVED",
+                created_at=now().isoformat(),
+            )
+            # Store original filename as metadata, not a filesystem path, for mock fixture lookup/retry.
+            with app.state.ledger.transaction() as conn:
+                conn.execute(
+                    insert(utterances).values(
+                        **record,
+                        parse_json=json.dumps(
+                            {"original_filename": Path(audio.filename or "clip.webm").name}
+                        ),
+                    )
+                )
+            record["original_filename"] = Path(audio.filename or "clip.webm").name
+            return await process(identity, record)
+
+    @app.post("/api/utterance/{utterance_id}/retry")
+    async def retry(utterance_id: str, identity=Depends(worker)):
+        async with lock(identity):
+            with app.state.ledger.engine.connect() as conn:
+                row = (
+                    conn.execute(
+                        select(utterances).where(
+                            utterances.c.id == utterance_id, utterances.c.worker_id == identity
+                        )
+                    )
+                    .mappings()
+                    .first()
+                )
+            if not row or row["status"] != "FAILED":
+                raise HTTPException(404, "failed_utterance_not_found")
+            record = dict(row)
+            record["original_filename"] = json.loads(row["parse_json"] or "{}").get(
+                "original_filename", "clip.wav"
+            )
+            return await process(identity, record)
+
+    @app.post("/api/confirm")
+    async def confirm(body: ConfirmInput, identity=Depends(worker)):
+        async with lock(identity):
+            try:
+                return await confirmed(identity, body.batch_id, body.answer == "yes")
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+
+    @app.get("/api/employers")
+    def employer_list(identity=Depends(worker)):
+        return app.state.ledger.employers(identity)
+
+    @app.get("/api/ledger")
+    def ledger_entries(employer_id: str | None = None, identity=Depends(worker)):
+        rows = app.state.ledger.entries(identity, employer_id)
+        for row in rows:
+            row["audio_url"] = None
+            if row["utterance_id"]:
+                with app.state.ledger.engine.connect() as conn:
+                    original = conn.scalar(
+                        select(utterances.c.audio_path).where(
+                            utterances.c.id == row["utterance_id"], utterances.c.worker_id == identity
+                        )
+                    )
+                if original and Path(original).with_suffix(".wav").exists():
+                    row["audio_url"] = app.state.signer.url(Path(original).with_suffix(".wav"))
+        return rows
+
+    @app.get("/api/balance")
+    async def balance(employer_id: str | None = None, identity=Depends(worker)):
+        employers = app.state.ledger.employers(identity)
+        if employer_id:
+            employers = [e for e in employers if e["id"] == employer_id]
+        return await reply(identity, "ANSWERED", phrases.balance(employers), balance_snapshot=employers)
+
+    @app.post("/api/entries/{entry_id}/void")
+    async def void(entry_id: str, identity=Depends(worker)):
+        async with lock(identity):
+            try:
+                batch = app.state.ledger.prepare_void(identity, entry_id)
+            except ValueError as exc:
+                raise HTTPException(404, str(exc)) from exc
+            _, pending = app.state.ledger.state(identity)
+            target = pending["target"]
+            employer = next(
+                e["name"] for e in app.state.ledger.employers(identity) if e["id"] == target["employer_id"]
+            )
+            op = dict(
+                kind=target["kind"],
+                employer=employer,
+                date=target["work_date"],
+                days=target["days"],
+                rate_inr=target["rate_inr"],
+                amount_inr=target["amount_inr"],
+            )
+            return await reply(
+                identity, "AWAITING_CONFIRM", phrases.UNDO_ASK + phrases.preview([op]), batch_id=batch
+            )
+
+    @app.get("/api/integrity")
+    def integrity(identity=Depends(worker)):
+        return app.state.ledger.integrity(identity)
+
+    @app.get("/api/export.json")
+    def export(identity=Depends(worker)):
+        return dict(
+            employers=app.state.ledger.employers(identity), entries=app.state.ledger.entries(identity)
+        )
+
+    @app.delete("/api/me", status_code=204)
+    async def purge(identity=Depends(worker)):
+        async with lock(identity):
+            app.state.ledger.purge(identity)
+            directory = (cfg.data_dir / "profiles" / identity).resolve()
+            root = (cfg.data_dir / "profiles").resolve()
+            if directory.is_relative_to(root) and directory != root and directory.exists():
+                shutil.rmtree(directory)
+        return Response(status_code=204)
+
+    @app.get("/media/{relative:path}")
+    def media(relative: str, expires: int, signature: str):
+        try:
+            return FileResponse(
+                app.state.signer.resolve(relative, expires, signature),
+                headers={"Cache-Control": "private, no-store"},
+            )
+        except ValueError as exc:
+            raise HTTPException(403, "invalid_media_link") from exc
+
+    @app.middleware("http")
+    async def private_responses(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith(("/api/", "/media/")):
+            response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    static = Path("frontend/dist")
+    if static.exists():
+        app.mount("/", StaticFiles(directory=static, html=True), name="frontend")
+    return app
+
+
+app = create_app()

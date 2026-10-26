@@ -1,0 +1,136 @@
+import io
+import json
+import wave
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.main import create_app
+
+
+def wav_bytes():
+    content = io.BytesIO()
+    with wave.open(content, "wb") as file:
+        file.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        file.writeframes(b"\0\0" * 16000)
+    return content.getvalue()
+
+
+@pytest.fixture
+def client(tmp_path):
+    cfg = Settings(
+        _env_file=None,
+        gnani_mock=True,
+        data_dir=tmp_path,
+        db_url=f"sqlite:///{tmp_path / 'app.db'}",
+        demo_access_code="test-code",
+    )
+    with TestClient(create_app(cfg)) as test_client:
+        yield test_client
+
+
+def profile(client):
+    response = client.post("/api/profile", json={"access_code": "test-code"})
+    assert response.status_code == 201
+    return {"Authorization": "Bearer " + response.json()["token"]}
+
+
+def test_offline_end_to_end_confirmation_undo_and_delete(client):
+    headers = profile(client)
+    audio = wav_bytes()
+    result = client.post(
+        "/api/utterance", headers=headers, files={"audio": ("sample.wav", audio, "audio/wav")}
+    ).json()
+    assert result["state"] == "AWAITING_CONFIRM", result
+    assert len(result["ops_preview"]) == 2
+    assert client.get("/api/ledger", headers=headers).json() == []
+    media = result["reply_audio_url"]
+    assert client.get(media).status_code == 200
+    assert client.get(media.replace("signature=", "signature=bad")).status_code == 403
+    result = client.post(
+        "/api/confirm", headers=headers, json={"batch_id": result["batch_id"], "answer": "yes"}
+    ).json()
+    assert result["state"] == "COMMITTED", result
+    assert client.get("/api/employers", headers=headers).json()[0]["balance_inr"] == 300
+    result = client.post(
+        "/api/utterance", headers=headers, files={"audio": ("undo.wav", audio, "audio/wav")}
+    ).json()
+    assert result["state"] == "AWAITING_CONFIRM", result
+    client.post("/api/confirm", headers=headers, json={"batch_id": result["batch_id"], "answer": "yes"})
+    assert client.get("/api/employers", headers=headers).json()[0]["balance_inr"] == 500
+    assert client.get("/api/integrity", headers=headers).json()["status"] == "OK"
+    assert client.delete("/api/me", headers=headers).status_code == 204
+    assert client.get(media).status_code == 403
+    assert client.get("/api/ledger", headers=headers).status_code == 401
+
+
+def test_access_isolation_and_replay(client):
+    assert client.post("/api/profile", json={}).status_code == 403
+    assert client.get("/api/ledger").status_code == 401
+    a, b = profile(client), profile(client)
+    result = client.post(
+        "/api/utterance", headers=a, files={"audio": ("sample.wav", wav_bytes(), "audio/wav")}
+    ).json()
+    assert (
+        client.post(
+            "/api/confirm", headers=b, json={"batch_id": result["batch_id"], "answer": "yes"}
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            "/api/confirm", headers=a, json={"batch_id": result["batch_id"], "answer": "no"}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/api/confirm", headers=a, json={"batch_id": result["batch_id"], "answer": "yes"}
+        ).status_code
+        == 409
+    )
+
+
+def test_missing_rate_clarification_and_stale_confirmation(client, tmp_path):
+    manifest = tmp_path / "clarify.json"
+    manifest.write_text(
+        json.dumps(
+            {"work.wav": {"verbatim": "आज शर्मा जी के यहाँ काम किया"}, "rate.wav": {"verbatim": "पाँच सौ"}}
+        ),
+        encoding="utf-8",
+    )
+    client.app.state.stt.settings.mock_manifest = manifest
+    headers = profile(client)
+    result = client.post(
+        "/api/utterance", headers=headers, files={"audio": ("work.wav", wav_bytes(), "audio/wav")}
+    ).json()
+    assert result["state"] == "NEEDS_CLARIFICATION", result
+    assert result["reply_text"] == "दिहाड़ी कितनी थी?"
+    result = client.post(
+        "/api/utterance", headers=headers, files={"audio": ("rate.wav", wav_bytes(), "audio/wav")}
+    ).json()
+    assert result["state"] == "AWAITING_CONFIRM", result
+    assert result["ops_preview"][0]["rate_inr"] == 500
+
+
+def test_failed_stt_preserves_audio_and_retry_needs_no_reupload(client):
+    from unittest.mock import AsyncMock
+
+    from app.gnani.errors import SpeechError
+    from app.gnani.stt import Transcript
+
+    headers = profile(client)
+    client.app.state.stt.transcribe = AsyncMock(
+        side_effect=[
+            SpeechError("provider_error", 503),
+            Transcript("आज शर्मा जी के यहाँ काम किया पाँच सौ दिहाड़ी", "synthetic", 0, True),
+        ]
+    )
+    result = client.post(
+        "/api/utterance", headers=headers, files={"audio": ("sample.wav", wav_bytes(), "audio/wav")}
+    ).json()
+    assert result["state"] == "ERROR" and result["retry_allowed"]
+    assert client.get("/api/ledger", headers=headers).json() == []
+    result = client.post(f"/api/utterance/{result['utterance_id']}/retry", headers=headers).json()
+    assert result["state"] == "AWAITING_CONFIRM", result
