@@ -2,8 +2,9 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import shutil
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import httpx
@@ -13,10 +14,12 @@ from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import insert, select, update
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.media import MediaSigner
 from app.api.schemas import ConfirmInput, ProfileInput
 from app.audio.convert import AudioError, convert_to_wav
+from app.audio.retention import cleanup_audio
 from app.config import Settings
 from app.gnani.credits import CallBudget
 from app.gnani.errors import SpeechError
@@ -40,13 +43,33 @@ def create_app(settings: Settings | None = None):
         app.state.signer = MediaSigner(cfg.data_dir)
         app.state.budget = CallBudget(cfg.data_dir / "usage.db", cfg.credit_call_budget)
         app.state.locks = {}
+
+        async def sweep_audio():
+            try:
+                cleanup_audio(app.state.ledger, cfg.data_dir, cfg.audio_retention_days)
+            except (OSError, SQLAlchemyError):
+                # Keep paths, user data and SQL parameters out of logs.
+                logging.getLogger("hisaab.retention").warning("audio_retention_sweep_failed")
+
+        async def retention_loop():
+            while True:
+                await asyncio.sleep(3600)
+                await sweep_audio()
+
+        await sweep_audio()
         async with httpx.AsyncClient(
             base_url=cfg.gnani_base_url, headers={"X-API-Key-ID": cfg.gnani_api_key}
         ) as client:
             transport = Transport(client, app.state.budget)
             app.state.transport = transport
             app.state.stt, app.state.tts = STT(cfg, transport), TTS(cfg, transport)
-            yield
+            retention_task = asyncio.create_task(retention_loop())
+            try:
+                yield
+            finally:
+                retention_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await retention_task
         app.state.ledger.engine.dispose()
 
     app = FastAPI(title="Hisaab", version="0.1.0", lifespan=lifespan)
@@ -211,6 +234,14 @@ def create_app(settings: Settings | None = None):
         )
 
     async def process(identity, record):
+        if not record["audio_path"] or not Path(record["audio_path"]).is_file():
+            return await reply(
+                identity,
+                "ERROR",
+                phrases.AUDIO_EXPIRED,
+                utterance_id=record["id"],
+                error_code="audio_expired",
+            )
         original = Path(record["audio_path"])
         converted = original.with_suffix(".wav")
         try:

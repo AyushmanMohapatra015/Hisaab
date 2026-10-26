@@ -69,6 +69,6 @@ The backend uses SQLite WAL, integer rupees, Asia/Kolkata dates, hashed bearer t
 
 The per-worker hash chain can reveal modifications to existing rows. A server holding the chain can rewrite it or remove its tail, so it is a supporting personal record, not independent legal proof. Exports include ledger metadata, not bearer tokens. Nothing is shared with an employer automatically. All examples and demo seed names are synthetic.
 
-Audio retention cleanup, rate-limit refinements, PDF statements, complete evaluation, real-device validation and deployment remain on the backlog. Do not present this development milestone as production ready. Use [recording cards](docs/situation_cards.md) to prepare consented, synthetic recordings.
+Original and converted recordings are removed on startup and hourly after `AUDIO_RETENTION_DAYS` (default 30); hashes and ledger history remain. Expired recordings cannot be retried. See [retention details](docs/changes/audio-retention.md). Generated TTS cache retention, rate-limit refinements, PDF statements, complete evaluation, real-device validation and deployment remain on the backlog. Do not present this development milestone as production ready. Use [recording cards](docs/situation_cards.md) to prepare consented, synthetic recordings.
 
 For this host's Codex provisioning failure, see [Windows troubleshooting](docs/windows-development.md).

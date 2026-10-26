@@ -14,3 +14,5 @@
 | 2026-10-26 | Keep TTS cache inside each profile, sign media for five minutes | Full-profile purge can remove all private generated artifacts |
 | 2026-10-26 | System Devanagari font initially | Avoid CDN traffic; self-hosted Noto subset remains on the device-validation backlog |
 | 2026-10-26 | Approved unsandboxed shell commands for this session | Windows sandbox provisioning fails before process launch; no global security config was changed |
+| 2026-10-26 | Reject amount ranges before extraction in every numeric clarification; flag negated statements | Prevent dropping range tokens or interpreting denied payments as received money; clause-level negation stays pending |
+| 2026-10-26 | Sweep original/converted recordings on startup and hourly using utterance creation time | Enforce configured retention without rewriting ledger evidence; generated TTS caches remain a separate follow-up |

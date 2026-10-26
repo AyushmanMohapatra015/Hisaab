@@ -134,3 +134,35 @@ def test_failed_stt_preserves_audio_and_retry_needs_no_reupload(client):
     assert client.get("/api/ledger", headers=headers).json() == []
     result = client.post(f"/api/utterance/{result['utterance_id']}/retry", headers=headers).json()
     assert result["state"] == "AWAITING_CONFIRM", result
+
+
+def test_retry_after_retention_reports_expired_without_provider_calls(client):
+    from datetime import timedelta
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy import update
+
+    from app.audio.retention import cleanup_audio
+    from app.ledger.models import utterances
+    from app.ledger.service import now
+
+    headers = profile(client)
+    response = client.post(
+        "/api/utterance", headers=headers, files={"audio": ("unknown.wav", wav_bytes(), "audio/wav")}
+    ).json()
+    utterance_id = response["utterance_id"]
+    assert response["state"] == "ERROR" and response["retry_allowed"]
+    ledger = client.app.state.ledger
+    with ledger.transaction() as conn:
+        conn.execute(
+            update(utterances)
+            .where(utterances.c.id == utterance_id)
+            .values(created_at=(now() - timedelta(days=31)).isoformat())
+        )
+    cleanup_audio(ledger, client.app.state.stt.settings.data_dir, 30)
+    client.app.state.stt.transcribe = AsyncMock()
+    result = client.post(f"/api/utterance/{utterance_id}/retry", headers=headers).json()
+    assert result["state"] == "ERROR" and result["error_code"] == "audio_expired"
+    assert result["retry_allowed"] is False
+    client.app.state.stt.transcribe.assert_not_awaited()
+    assert client.get("/api/ledger", headers=headers).json() == []

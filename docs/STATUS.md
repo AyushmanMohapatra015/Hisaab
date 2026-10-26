@@ -17,7 +17,7 @@
 
 ## Verification
 
-- **66 backend tests pass** offline; includes all Appendix B examples, exhaustive 0–99,999 word round trips, API flow, rejection/isolation/expiry/replay, atomic rollback, integer rounding, voids, tamper detection, signed media and purge, HTTP retry/cache/cap, and evaluation fixture-report labelling.
+- **91 backend tests pass** offline; includes all Appendix B examples, exhaustive 0–99,999 word round trips, API flow, rejection/isolation/expiry/replay, atomic rollback, integer rounding, voids, tamper detection, signed media and purge, HTTP retry/cache/cap, evaluation fixture-report labelling, ambiguous/negated amount regressions, recording retention and expired-audio retry.
 - **2 browser tests pass**, one desktop and one Pixel 5-sized Chromium emulation, covering onboarding, mock add, explicit confirm, ledger, void confirm, export, integrity and delete. No horizontal overflow in the checked phone state. This is not a physical Android/4G test.
 - Production TypeScript/Vite/PWA build passes; main JavaScript is **74.60 KB gzip**, CSS **1.81 KB gzip**.
 - Ruff passes for backend, scripts and evaluation code. `pip check` reports no broken dependencies. Runtime npm audit reports zero vulnerabilities; build-tool dependencies were not included in that runtime-only result.
@@ -28,10 +28,12 @@
 
 ## Next implementation work
 
+Two follow-up tasks completed: amount ranges are rejected before extraction during clarification, and negated statements cannot propose positive entries; original/converted recordings now expire on startup/hourly sweeps under `AUDIO_RETENTION_DAYS`. Details and remaining limitations: `docs/changes/parser-safety.md` and `docs/changes/audio-retention.md`. The external Agent1 upload is an older snapshot; reconcile its advice against current code.
+
 1. Complete number grounding at the complete-parse boundary, pending-state provenance/clarification handling and conversation tests, especially ambiguous balance questions and repeated clarification failures.
 2. Full employer extraction/fuzzy confirmation and Hinglish normalization; safe support for English number transcripts only after measured samples.
 3. Complete G2 cross-pass comparison (currently configuration is rejected), G3 overpayment/plausibility questions and G6 duplicate guard. Current large-rate warning is included in the normal read-back, not a separate confirmation stage.
-4. Audio retention job, stronger per-profile/global retry limits and process-lock lifecycle cleanup. Use one worker until shared locking exists. Tighten upload limits at the deployment proxy too.
+4. Generated TTS cache retention, stronger per-profile/global retry limits and process-lock lifecycle cleanup. Original/converted recording retention is implemented. Use one worker until shared locking exists. Tighten upload limits at the deployment proxy too.
 5. Statement PDF plus Devanagari rendering check; complaint draft only after human authority review. No PDF endpoint is implemented yet.
 6. Self-host a Devanagari font subset, final PWA install icons/Android install check, spoken onboarding/voice selection, replay/autoplay and voice-confirm checks on real devices. Unsupported-browser/mic error text exists; numeric fallback is pending.
 7. Expand evaluation to telephone-band/speakerphone variants and configuration comparisons; collect real metrics and build the full acceptance matrix. Initial harness evaluates independent utterances, not multi-turn conversations.
