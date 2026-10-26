@@ -1,8 +1,46 @@
 from datetime import date
 
-from app.nlu.parse import parse
+import pytest
+
+from app.nlu.parse import fill_field, parse
 
 TODAY = date(2026, 10, 26)
+
+
+@pytest.mark.parametrize("answer", ["दो-तीन सौ", "दो – तीन सौ", "500-600", "-500", "पाँच या छह सौ"])
+@pytest.mark.parametrize("field", ["rate", "amount", "days"])
+def test_numeric_clarifications_reject_ranges_and_negative_values(answer, field):
+    pending = parse("आज शर्मा जी के यहाँ काम किया", today=TODAY)
+    with pytest.raises(ValueError):
+        fill_field(pending, field, answer)
+    assert pending.ops[0]["rate_inr"] is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "आज शर्मा जी से पाँच सौ नहीं मिले",
+        "शर्मा जी ने पाँच सौ नहीं दिए",
+        "शर्मा जी से एडवांस नहीं मिला",
+        "आज काम नहीं किया पाँच सौ दिहाड़ी",
+    ],
+)
+def test_negated_statements_cannot_propose_positive_entries(text):
+    result = parse(text, today=TODAY)
+    assert result.flags == ["negated_statement"]
+    assert result.ops == []
+
+
+@pytest.mark.parametrize("field,answer", [("rate", "पाँच सौ नहीं"), ("employer", "शर्मा नहीं")])
+def test_negated_clarification_is_not_an_answer(field, answer):
+    with pytest.raises(ValueError):
+        fill_field(parse("आज शर्मा जी के यहाँ काम किया", today=TODAY), field, answer)
+
+
+def test_positive_exact_clarification_still_completes():
+    result = fill_field(parse("आज शर्मा जी के यहाँ काम किया", today=TODAY), "rate", "पाँच सौ")
+    assert result.ops[0]["rate_inr"] == 500
+    assert result.missing == [] and result.flags == []
 
 
 def test_work_and_payment_and_grounded_values():

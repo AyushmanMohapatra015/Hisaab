@@ -17,7 +17,15 @@ class ParseResult(BaseModel):
     source: str = "rules"
 
 
+def negated(text: str) -> bool:
+    return bool(re.search(r"(?:^|\s)(?:नहीं|नही|ना|मत|not|no|nahi|nahin)(?=\s|[।,!?]|$)", text))
+
+
 def numbers_in(text):
+    # Apply this before token extraction: dropping a range token can leave a valid
+    # multiplier behind (दो-तीन सौ used to become सौ -> 100 during clarification).
+    if re.search(r"[-–—−/]|(?:^|\s)(?:या|लगभग|करीब)(?=\s|[।,!?]|$)", text):
+        raise ValueError("ambiguous_number")
     tokens = list(re.finditer(r"\S+", text))
     runs, current = [], []
     for token in tokens:
@@ -73,6 +81,10 @@ def parse(transcript: str, employers=(), today: date | None = None) -> ParseResu
     paid = advance or any(cue in text for cue in ("मिले", "मिला", "दिए", "दिया", "पेमेंट"))
     if not work and not paid:
         return ParseResult()
+    if negated(text):
+        # Conservative until clause-level negation is supported: ask again rather
+        # than saving a receipt or work statement whose meaning was reversed.
+        return ParseResult(flags=["negated_statement"])
     result = ParseResult(intent="ADD_ENTRIES", flags=flags)
     if re.search(r"(?:[\d\u0900-\u097f]+)[-–—](?:[\d\u0900-\u097f]+)", text):
         result.flags.append("ambiguous_number")
@@ -152,6 +164,8 @@ def missing_fields(ops):
 
 
 def fill_field(result: ParseResult, field: str, answer: str) -> ParseResult:
+    if negated(normalize(answer)):
+        raise ValueError("negated_clarification")
     result = result.model_copy(deep=True)
     if field == "employer":
         text = normalize(answer)
