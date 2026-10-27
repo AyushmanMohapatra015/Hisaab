@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,7 +47,11 @@ class TTS:
         directory = cache_dir or cfg.data_dir / "tts"
         path = directory / f"{key}.{container}"
         async with self.lock:
-            if path.exists():
+            # Leave enough generation TTL for the full five-minute signed URL.
+            # A cache hit never refreshes age or extends retention indefinitely.
+            if path.is_file() and path.stat().st_mtime > (
+                time.time() + 300 - cfg.audio_retention_days * 86400
+            ):
                 return Speech(path, True, cfg.gnani_mock)
             if cfg.gnani_mock:
                 content = mock_wav()

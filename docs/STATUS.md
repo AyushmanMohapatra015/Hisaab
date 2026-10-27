@@ -1,4 +1,4 @@
-# Hisaab status — 2026-10-27
+# Hisaab status — 2026-10-28
 
 **Current milestone: runnable offline vertical slice with integrated animated landing page and separate worker app. The complete challenge submission and all P0 acceptance criteria are not yet done.**
 
@@ -18,6 +18,8 @@
 
 ## Verification
 
+- **2026-10-28: 308 backend tests pass**, with five real symlink tests skipped because this host denies symlink creation; five portable Windows reparse-point checks pass. Generated speech retention and cancellation-safe profile-lock cleanup are implemented, including stale-profile checks and balance/delete serialization. Startup/hourly integration and signed-link TTL boundaries are covered. Ruff passes; no frontend changes or live speech calls. See `docs/changes/privacy-lifecycle.md`.
+
 - **278 backend tests pass** offline, including 40 new G1 grounding cases in addition to prior parser/API/retention/strict-ledger, query clarification and multi-recording provenance coverage. Upgrade tests preserve historical entry fields and chain hashes. See `docs/changes/number-grounding.md` and earlier change reports.
 - **37 browser checks pass**: 30 functional cases across desktop Chrome and Pixel 5-sized emulation, plus 7 screenshot capture cases. Includes ledger/void/export/delete, landing isolation/confirmation, pause/resume, reduced motion, direct routes, PWA scope/legacy migration, offline API cache exclusion, microphone cancellation and stale-session responses. Fresh desktop/320px landing and worker confirmation screenshots were inspected. This is not a physical Android/4G test or an automatic visual-diff approval. See `docs/changes/frontend-integration.md`.
 - After G1, the two actual-backend desktop/phone worker flows were rerun and pass. The broader 37-check frontend result above is from the preceding frontend integration task; no frontend implementation changed in this task.
@@ -27,6 +29,7 @@
 - The Docker image/Compose config and packaged offline smoke passed at the earlier milestone. The integrated frontend/backend source has been verified locally; a new Docker image was not built in this task.
 - Local preview runs at `http://localhost:8000`; Docker health is healthy and `/api/health` confirms mock mode, zero allowed live attempts and an unmeasured provider balance. Data persists in the Compose volume. `docker compose stop` stops the preview without deleting data.
 - Latest integrated landing/worker preview runs locally at `http://127.0.0.1:8002/` and `/app/`, using separate ignored `data/integration-preview` storage, mock mode and zero live attempts. The Docker preview on 8000 remains older until rebuilt.
+- The 2026-10-28 lifecycle changes are verified from source/tests; existing preview processes need a restart to load them.
 - Starlette emits a deprecation warning about its current httpx-based TestClient. Tests work; dependency locking/upgrading this test adapter remains maintenance work.
 
 ## Next implementation work
@@ -38,15 +41,15 @@ Two follow-up tasks completed: amount ranges are rejected before extraction duri
 (Package B scope) is committed through `5bbad08`. Durable multi-recording
 provenance storage/tests are committed in `10a97d1`, with API wiring in `f7592c9`.
 The reviewed Agent 2 frontend is committed in `c342f28`. G1 grounding and the new
-two-part external Agent 1 assignment are implemented/prepared locally and await
-their task commits.
+two-part external Agent 1 assignment are committed in `ab8832d`. The 2026-10-28
+generated speech retention and profile-lock lifecycle tasks are implemented locally.
 The Docker preview needs a rebuild for these newer source changes. Agent 1's
 follow-up packet predates them; do not overwrite them with older replacements.
 
 1. Broaden supported language/conversation coverage. G1 numeric replay, query clarification and multi-recording provenance are implemented. Secondary source metadata is outside the original financial integrity chain; grounding is not a speech-accuracy or database-compromise guarantee.
-2. External Agent 1 Round 2 Part 1: complete employer extraction/resolution, safe cue normalization and distinct identity/new-employer acknowledgement while preserving final G5 consent. Send the generated single-file `Agent1/Round2/PART1_UPLOAD.md`.
+2. External Agent 1 Round 2 Part 1: complete employer extraction/resolution, safe cue normalization and distinct identity/new-employer acknowledgement while preserving final G5 consent. `Responses_Agent1/ROUND2_PART1_RESPONSE.txt` arrived during the lifecycle task and awaits review/integration against the newer source; preserve the lifecycle changes when adapting its proposals.
 3. External Agent 1 Part 2: configurable staged G3 plausibility/overpayment and G6 duplicate acknowledgements with transaction rechecks. Refresh its source snapshot after Part 1 is accepted; the current Part 2 upload is a preview. G2 cross-pass comparison remains an optional separate task and is still rejected by configuration.
-4. Generated TTS cache retention, stronger per-profile/global retry limits and process-lock lifecycle cleanup. Original/converted recording retention is implemented. Use one worker until shared locking exists. Tighten upload limits at the deployment proxy too.
+4. Stronger per-profile/global retry limits remain. Generated TTS cache retention and process-lock lifecycle cleanup are implemented, alongside original/converted recording retention. Use one worker until shared locking exists. Tighten upload limits at the deployment proxy too.
 5. Statement PDF plus Devanagari rendering check; complaint draft only after human authority review. No PDF endpoint is implemented yet.
 6. Self-host a Devanagari font subset, final PWA install icons/Android install check, spoken onboarding/voice selection, replay/autoplay and voice-confirm checks on real devices. Unsupported-browser/mic error text exists; numeric fallback is pending.
 7. Expand evaluation to telephone-band/speakerphone variants and configuration comparisons; collect real metrics and build the full acceptance matrix. Initial harness evaluates independent utterances, not multi-turn conversations.
@@ -69,7 +72,7 @@ No live Gnani calls were made in this session. Provider credits remaining: **unk
 
 Normal Windows sandbox process creation is broken with `helper_unknown_error`. Approved shell commands work. This session did not repair Codex or change global machine security settings. Git ownership and Python temp-folder issues were worked around locally; see `windows-development.md`.
 
-Main is committed through `c342f28`, including the previous API-wiring fix.
+Main is committed through `ab8832d`, including G1 grounding and Agent 1 packets.
 External Agent 2 completed `agent2/frontend-experience` through `dd061de` in
 `data/worktrees/agent2`. Its frontend was integrated into the coordinator checkout
 without merging its older backend. Original PLAN/HANDOFF reports and the

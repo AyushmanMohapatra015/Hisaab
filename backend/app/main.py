@@ -16,17 +16,19 @@ from sqlalchemy import insert, select, update
 from sqlalchemy import text as sql_text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.api.locks import ProfileLocks
 from app.api.media import MediaSigner
 from app.api.schemas import ConfirmInput, ProfileInput
 from app.audio.convert import AudioError, convert_to_wav
 from app.audio.retention import cleanup_audio
+from app.audio.tts_retention import cleanup_tts_cache
 from app.config import Settings
 from app.gnani.credits import CallBudget
 from app.gnani.errors import SpeechError
 from app.gnani.stt import STT
 from app.gnani.transport import Transport
 from app.gnani.tts import TTS
-from app.ledger.models import utterances
+from app.ledger.models import utterances, workers
 from app.ledger.provenance import source
 from app.ledger.service import Ledger, now, uid
 from app.nlu import templates_hi as phrases
@@ -44,7 +46,7 @@ def create_app(settings: Settings | None = None):
         app.state.ledger = Ledger(cfg.db_url)
         app.state.signer = MediaSigner(cfg.data_dir)
         app.state.budget = CallBudget(cfg.data_dir / "usage.db", cfg.credit_call_budget)
-        app.state.locks = {}
+        app.state.locks = ProfileLocks()
 
         async def sweep_audio():
             try:
@@ -53,12 +55,22 @@ def create_app(settings: Settings | None = None):
                 # Keep paths, user data and SQL parameters out of logs.
                 logging.getLogger("hisaab.retention").warning("audio_retention_sweep_failed")
 
+        async def sweep_tts():
+            try:
+                cleanup_tts_cache(cfg.data_dir, cfg.audio_retention_days)
+            except OSError:
+                logging.getLogger("hisaab.retention").warning("tts_retention_sweep_failed")
+
         async def retention_loop():
             while True:
                 await asyncio.sleep(3600)
                 await sweep_audio()
+                # Serialize deletion with cache lookup/publication in this process.
+                async with app.state.tts.lock:
+                    await sweep_tts()
 
         await sweep_audio()
+        await sweep_tts()
         async with httpx.AsyncClient(
             base_url=cfg.gnani_base_url, headers={"X-API-Key-ID": cfg.gnani_api_key}
         ) as client:
@@ -89,8 +101,16 @@ def create_app(settings: Settings | None = None):
             raise HTTPException(401, "profile_required")
         return identity
 
-    def lock(identity):
-        return app.state.locks.setdefault(identity, asyncio.Lock())
+    @asynccontextmanager
+    async def lock(identity):
+        async with app.state.locks.hold(identity):
+            # Authentication precedes lock acquisition. A queued request may
+            # resume after purge; reject it before it recreates private files.
+            with app.state.ledger.engine.connect() as conn:
+                exists = conn.scalar(select(workers.c.id).where(workers.c.id == identity))
+            if exists is None:
+                raise HTTPException(401, "profile_required")
+            yield
 
     def mark(utterance_id, **fields):
         with app.state.ledger.transaction() as conn:
@@ -498,10 +518,11 @@ def create_app(settings: Settings | None = None):
 
     @app.get("/api/balance")
     async def balance(employer_id: str | None = None, identity=Depends(worker)):
-        employers = app.state.ledger.employers(identity)
-        if employer_id:
-            employers = [e for e in employers if e["id"] == employer_id]
-        return await answer_balance(identity, employers)
+        async with lock(identity):
+            employers = app.state.ledger.employers(identity)
+            if employer_id:
+                employers = [e for e in employers if e["id"] == employer_id]
+            return await answer_balance(identity, employers)
 
     @app.post("/api/entries/{entry_id}/void")
     async def void(entry_id: str, identity=Depends(worker)):

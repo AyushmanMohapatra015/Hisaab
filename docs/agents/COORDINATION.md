@@ -6,7 +6,7 @@ Use multiple agents extensively to improve implementation and review quality. Th
 
 ## Before running several implementation agents
 
-The coordinator branch is `main`, committed through `c342f28` (provenance API wiring in `f7592c9`, then frontend integration). G1 grounding and the Round 2 Agent 1 packets are locally modified/new. Preserve these and unrelated task documents. Use explicit source paths, inspect staged diffs and keep credentials, recordings, databases, generated bundles and dependency directories out of commits.
+The coordinator branch is `main`, committed through `ab8832d` (including G1 grounding and the Round 2 Agent 1 packets). The 2026-10-28 generated speech retention and profile-lock lifecycle tasks are locally modified/new. Preserve these and unrelated task documents. Use explicit source paths, inspect staged diffs and keep credentials, recordings, databases, generated bundles and dependency directories out of commits.
 
 Do not treat `git diff --check` as a complete review of an untracked scaffold: untracked files do not appear in an ordinary diff. The coordinator must inspect the staged baseline.
 
