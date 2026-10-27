@@ -292,6 +292,7 @@ def test_bad_secondary_source_rolls_back_whole_batch(tmp_path, bad_source):
                     id=identity,
                     worker_id=owner,
                     audio_sha256="evidence",
+                    stt_verbatim="आज शर्मा के यहाँ काम किया" if identity == "primary" else "पाँच सौ",
                     status="PARSED",
                     created_at=service.now().isoformat(),
                 )

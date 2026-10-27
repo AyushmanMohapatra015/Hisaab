@@ -6,7 +6,7 @@ Use multiple agents extensively to improve implementation and review quality. Th
 
 ## Before running several implementation agents
 
-The coordinator branch is `main`, committed through `10a97d1`. The provenance API wiring in `backend/app/main.py` is still locally modified and needs its follow-up commit. Frontend integration is also locally modified; preserve both streams and unrelated task documents. Use explicit source paths, inspect staged diffs and keep credentials, recordings, databases, generated bundles and dependency directories out of commits.
+The coordinator branch is `main`, committed through `c342f28` (provenance API wiring in `f7592c9`, then frontend integration). G1 grounding and the Round 2 Agent 1 packets are locally modified/new. Preserve these and unrelated task documents. Use explicit source paths, inspect staged diffs and keep credentials, recordings, databases, generated bundles and dependency directories out of commits.
 
 Do not treat `git diff --check` as a complete review of an untracked scaffold: untracked files do not appear in an ordinary diff. The coordinator must inspect the staged baseline.
 
@@ -35,6 +35,14 @@ checks. Its assignment remains in `AGENT2_PACKET.md`; reserved external-agent
 ports are 5174/8110/8111, while coordinator ports stay 5173/8000/8001.
 
 ## Shared-file rule
+
+External web Agent 1 Round 2 is split into `AGENT1_ROUND2_PART1.md` (employer
+resolution/identity conversation) and `AGENT1_ROUND2_PART2.md` (staged G3/G6).
+Generate one-file snapshots with `scripts/prepare_agent1_round2.py`; send only
+`Agent1/Round2/PART1_UPLOAD.md` now. The external agent returns code/test proposals
+and cannot execute them. After accepting/verifying Part 1, refresh Part 2 using
+`--part2-ready`. A prior AI response is not an accepted implementation baseline.
+Keep acknowledgement recordings distinct from G1's numeric clarification replay.
 
 Only one agent owns a mutable shared file at a time. Other agents send a concrete patch or interface request to the owner/coordinator. Never allow competing edits of `main.py`, `config.py`, models, dependencies, Docker or central STATUS files in a shared directory. Separate worktrees prevent physical overwrite but do not eliminate semantic integration conflicts.
 

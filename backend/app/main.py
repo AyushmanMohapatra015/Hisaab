@@ -30,6 +30,7 @@ from app.ledger.models import utterances
 from app.ledger.provenance import source
 from app.ledger.service import Ledger, now, uid
 from app.nlu import templates_hi as phrases
+from app.nlu.grounding import source_time
 from app.nlu.normalize import normalize
 from app.nlu.parse import ParseResult, fill_field, parse
 
@@ -141,23 +142,36 @@ def create_app(settings: Settings | None = None):
             text = phrases.TOTALS_ON_SCREEN
         return await reply(identity, "ANSWERED", text, balance_snapshot=employers)
 
-    async def handle(identity, utterance_id, transcript, sha):
+    async def handle(identity, utterance_id, transcript, sha, created_at):
         ledger = app.state.ledger
         state, pending = ledger.state(identity)
         text = normalize(transcript)
         known_employers = [e["name"] for e in ledger.employers(identity)]
-        result = parse(transcript, employers=known_employers)
+        try:
+            anchor = source_time(created_at).date()
+        except ValueError:
+            ledger.set_state(identity, "IDLE", {})
+            mark(utterance_id, status="REJECTED")
+            return await reply(identity, "NEEDS_CLARIFICATION", phrases.AGAIN, utterance_id=utterance_id)
+        result = parse(transcript, employers=known_employers, today=anchor)
         sources = [source(utterance_id, sha)]
         if state in {"AWAITING_CONFIRM", "AWAITING_UNDO_CONFIRM"}:
             if text == "गलत":
                 result = ParseResult(intent="CONFIRM_NO")
             if result.intent in {"CONFIRM_YES", "CONFIRM_NO"}:
-                return await confirmed(
-                    identity,
-                    pending["batch_id"],
-                    result.intent == "CONFIRM_YES",
-                    dict(utterance_id=utterance_id, audio_sha256=sha),
-                )
+                try:
+                    return await confirmed(
+                        identity,
+                        pending["batch_id"],
+                        result.intent == "CONFIRM_YES",
+                        dict(utterance_id=utterance_id, audio_sha256=sha),
+                    )
+                except ValueError:
+                    ledger.set_state(identity, "IDLE", {})
+                    mark(utterance_id, status="REJECTED")
+                    return await reply(
+                        identity, "NEEDS_CLARIFICATION", phrases.AGAIN, utterance_id=utterance_id
+                    )
             # A different turn invalidates the old buttons immediately; an ambiguous new turn
             # must never leave an invisible batch that a later yes could accidentally commit.
             ledger.set_state(identity, "IDLE", {})
@@ -298,6 +312,9 @@ def create_app(settings: Settings | None = None):
                 identity, result.ops, primary["audio_sha256"], primary["utterance_id"], sources=sources
             )
         except ValueError:
+            ledger.set_state(identity, "IDLE", {})
+            with ledger.transaction() as conn:
+                ledger._mark_sources(conn, identity, [item["utterance_id"] for item in sources], "REJECTED")
             return await reply(identity, "NEEDS_CLARIFICATION", phrases.AGAIN, utterance_id=utterance_id)
         with ledger.transaction() as conn:
             ledger._mark_sources(
@@ -336,7 +353,9 @@ def create_app(settings: Settings | None = None):
                 stt_request_id=result.request_id,
                 status="TRANSCRIBED",
             )
-            return await handle(identity, record["id"], result.text, record["audio_sha256"])
+            return await handle(
+                identity, record["id"], result.text, record["audio_sha256"], record["created_at"]
+            )
         except (SpeechError, AudioError) as exc:
             mark(record["id"], status="FAILED")
             return await reply(

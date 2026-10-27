@@ -23,6 +23,7 @@ def test_cleanup_removes_only_expired_owned_audio_preserving_ledger_evidence(tmp
                 worker_id=worker,
                 audio_path=str(original),
                 audio_sha256="evidence",
+                stt_verbatim="आज शर्मा से सौ मिले",
                 status="COMMITTED",
                 created_at=(now() - timedelta(days=days)).isoformat(),
             )
@@ -31,7 +32,14 @@ def test_cleanup_removes_only_expired_owned_audio_preserving_ledger_evidence(tmp
         conn.execute(insert(utterances), records)
     batch = ledger.prepare(
         worker,
-        [dict(kind="PAYMENT", employer="शर्मा", date=now().date().isoformat(), amount_inr=100)],
+        [
+            dict(
+                kind="PAYMENT",
+                employer="शर्मा",
+                date=(now() - timedelta(days=31)).date().isoformat(),
+                amount_inr=100,
+            )
+        ],
         "evidence",
         "old",
     )

@@ -28,9 +28,17 @@ def numbers_in(text):
         raise ValueError("ambiguous_number")
     tokens = list(re.finditer(r"\S+", text))
     runs, current = [], []
+    unsupported = set(
+        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+        "fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty "
+        "ninety hundred thousand lakh crore nan inf infinity ek do teen char chaar panch paanch "
+        "chhe saat aath nau das sau hazar hazaar minus माइनस ऋणात्मक approximately approx तकरीबन".split()
+    )
     for token in tokens:
         word = token.group().strip(",।?!₹")
         recognized = word in NUMBER_TOKENS or bool(re.fullmatch(r"[\d,]+(?:\.\d+)?", word))
+        if word in unsupported or (any(character.isdecimal() for character in word) and not recognized):
+            raise ValueError("unsupported_number_fragment")
         if recognized:
             current.append((word, token.start(), token.end()))
         else:
@@ -105,14 +113,16 @@ def parse(transcript: str, employers=(), today: date | None = None) -> ParseResu
         values = []
         result.flags.append("ambiguous_number")
     days = 1.0 if "आज" in text and work else None
+    explicit_days = 0
     rate, amount = None, None
     cues = {
         "rate": list(re.finditer(r"दिहाडी|मजदूरी|रेट|रोज का|के हिसाब से", text)),
         "amount": list(re.finditer(r"मिले|मिला|दिए|दिया|पेमेंट|एडवांस|पेशगी", text)),
     }
     for value, start, end in values:
-        if re.match(r"\s*दिन", text[end:]):
-            if days is not None and "आज" not in text:
+        if re.match(r"\s*दिन(?=\s|[।,!?]|$)", text[end:]):
+            explicit_days += 1
+            if explicit_days > 1:
                 result.flags.append("ambiguous_days")
             days = float(value)
             continue

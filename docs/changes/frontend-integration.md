@@ -36,9 +36,9 @@ UI; and ignore stale replies. Permission granted after cancellation is released.
 A late old-token 401 cannot clear a newer token. Worker-visible expiry text comes
 from `strings.hi.ts`.
 
-The previous provenance task's API wiring in `backend/app/main.py` was present
-locally but omitted from commit `10a97d1`. It is preserved and needs its own
-follow-up commit before committing this frontend integration.
+The previous provenance task's API wiring in `backend/app/main.py` was initially
+omitted from `10a97d1` and subsequently committed in `f7592c9`. Frontend integration
+is committed in `c342f28`.
 
 ## Verification
 

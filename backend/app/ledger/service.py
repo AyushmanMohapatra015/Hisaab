@@ -7,8 +7,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import create_engine, delete, event, insert, select, update
+from sqlalchemy import create_engine, delete, event, insert, literal_column, select, update
 
+from app.nlu.grounding import source_time, validate_grounded_operations
 from app.nlu.normalize import normalize
 
 from .hashchain import entry_hash
@@ -142,6 +143,7 @@ class Ledger:
             self._validate_source(conn, worker, utterance_id, audio_sha256)
             for item in sources:
                 self._validate_source(conn, worker, item["utterance_id"], item["audio_sha256"])
+            self._validate_grounding(conn, worker, [op.pending_dict() for op in validated], sources)
             self._state(
                 conn,
                 worker,
@@ -152,9 +154,41 @@ class Ledger:
                     audio_sha256=audio_sha256,
                     utterance_id=utterance_id,
                     sources=sources,
+                    input_mode="speech" if sources else "internal",
                 ),
             )
         return batch
+
+    def _validate_grounding(self, conn, worker, ops, sources):
+        if not sources:
+            # Internal seeds/tests can construct strictly validated ledger rows.
+            # There is no public endpoint accepting arbitrary operation JSON.
+            return
+        recordings = []
+        for item in sources:
+            row = (
+                conn.execute(
+                    select(utterances, literal_column("utterances.rowid").label("source_order")).where(
+                        utterances.c.worker_id == worker,
+                        utterances.c.id == item["utterance_id"],
+                        utterances.c.audio_sha256 == item["audio_sha256"],
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            if row is None or (recordings and row["source_order"] <= recordings[-1]["source_order"]):
+                raise ValueError("invalid_speech_sources")
+            recordings.append(row)
+        anchor = source_time(recordings[0]["created_at"])
+        known = [
+            row["name"]
+            for row in conn.execute(
+                select(employers.c.name, employers.c.created_at).where(employers.c.worker_id == worker)
+            ).mappings()
+            if source_time(row["created_at"]) <= anchor
+        ]
+        validate_grounded_operations(ops, recordings, known)
 
     def _validate_source(self, conn, worker, utterance_id, audio_sha256):
         if type(audio_sha256) is not str:
@@ -273,6 +307,7 @@ class Ledger:
                 sources = pending_sources(
                     payload.get("utterance_id"), payload.get("audio_sha256", ""), payload.get("sources")
                 )
+                numeric_sources = list(sources)
                 for item in sources:
                     self._validate_source(conn, worker, item["utterance_id"], item["audio_sha256"])
                 if confirmation:
@@ -303,6 +338,11 @@ class Ledger:
                         raise ValueError("invalid_pending_batch")
                     validated = validate_operations(
                         payload.get("ops"), today=now().astimezone(ZoneInfo("Asia/Kolkata")).date()
+                    )
+                    if payload.get("input_mode") != ("speech" if numeric_sources else "internal"):
+                        raise ValueError("invalid_pending_input_mode")
+                    self._validate_grounding(
+                        conn, worker, [op.pending_dict() for op in validated], numeric_sources
                     )
                     self._validate_source(
                         conn, worker, payload.get("utterance_id"), payload.get("audio_sha256", "")

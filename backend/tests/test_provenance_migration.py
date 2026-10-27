@@ -17,6 +17,7 @@ def test_upgrade_from_previous_schema_preserves_entries_and_backfills_only_known
                 id="known-clip",
                 worker_id=worker,
                 audio_sha256="legacy-hash",
+                stt_verbatim="आज शर्मा से एक सौ पचास मिले",
                 original_filename=None,
                 status="PARSED",
                 created_at=service.now().isoformat(),

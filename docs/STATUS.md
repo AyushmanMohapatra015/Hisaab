@@ -8,6 +8,7 @@
 - P0.2: Gnani REST clients, 15-second request timeout, at most two retries, persistent HTTP-attempt budget, circuit breaker, strict mocks, per-profile TTS cache. Live values remain unverified.
 - P0.3: Browser recording, 25-second limit, silence auto-stop, WAV conversion/validation, saved originals and SHA256. Host ffmpeg is missing; Docker supplies it.
 - P0.4/5: Hindi normalization, strict 0–99 lookup and compound/fraction number parser, Hindi number rendering, conservative intent/field parsing, missing-field and ambiguity handling, read-back templates. Full Hinglish/English-number coverage and all safety gates are not complete.
+- G1: Source-backed additions replay owned transcripts and accepted clarifications at prepare and confirm, checking ordered numeric fields/date against the original IST context. Malformed numeral fragments and repeated explicit durations fail closed. Internal seed operations stay separate; no entry/hash schema change. See `docs/changes/number-grounding.md`.
 - P0.6: SQLite WAL, hashed profile tokens, atomic multi-entry confirmation, five-minute pending expiry, append-only voids, balances and per-worker integrity chain. Different turns invalidate stale confirmation buttons.
 - P0.7: Profile, utterance, confirm, retry, employers, ledger, balance, void confirmation, health, integrity, JSON export, deletion and signed media.
 - P0.8: Public landing with CSS 3D wage slip at `/`; Hindi worker app at `/app/` with onboarding, employer ledger, confirmation, captions, playback/retry, export/delete and labelled mock examples. Direct links/reloads work. PWA registration is scoped to `/app/`, with legacy root-worker cleanup and static-only caching. Session changes cancel capture/media/requests and clear private UI.
@@ -17,8 +18,9 @@
 
 ## Verification
 
-- **238 backend tests pass** offline; includes prior parser/API/retention/strict-ledger coverage, 33 query-clarification cases and 20 multi-recording provenance cases. Upgrade tests preserve historical entry fields and chain hashes. See `docs/changes/ledger-validation.md`, `docs/changes/balance-clarification.md` and `docs/changes/multi-recording-provenance.md`.
+- **278 backend tests pass** offline, including 40 new G1 grounding cases in addition to prior parser/API/retention/strict-ledger, query clarification and multi-recording provenance coverage. Upgrade tests preserve historical entry fields and chain hashes. See `docs/changes/number-grounding.md` and earlier change reports.
 - **37 browser checks pass**: 30 functional cases across desktop Chrome and Pixel 5-sized emulation, plus 7 screenshot capture cases. Includes ledger/void/export/delete, landing isolation/confirmation, pause/resume, reduced motion, direct routes, PWA scope/legacy migration, offline API cache exclusion, microphone cancellation and stale-session responses. Fresh desktop/320px landing and worker confirmation screenshots were inspected. This is not a physical Android/4G test or an automatic visual-diff approval. See `docs/changes/frontend-integration.md`.
+- After G1, the two actual-backend desktop/phone worker flows were rerun and pass. The broader 37-check frontend result above is from the preceding frontend integration task; no frontend implementation changed in this task.
 - Production TypeScript/Vite/PWA build passes. Initial JavaScript: landing **73.00 KB gzip**, worker **78.94 KB gzip** including Workbox registration; CSS **3.70/1.81 KB gzip**, respectively.
 - Ruff passes for backend, scripts and evaluation code. `pip check` reports no broken dependencies. Runtime npm audit reports zero vulnerabilities; build-tool dependencies were not included in that runtime-only result.
 - Mock speech smoke and synthetic seed run successfully. Seed credentials stay in ignored `data/demo-profile.json`.
@@ -34,16 +36,16 @@ Two follow-up tasks completed: amount ranges are rejected before extraction duri
 2026-10-27: strict ledger-boundary validation is committed through `7a2e7e5`
 (Package A scope), preserving recording retention. Balance-query clarification
 (Package B scope) is committed through `5bbad08`. Durable multi-recording
-provenance storage/tests are committed in `10a97d1`; its API wiring in
-`backend/app/main.py` was omitted and remains locally modified. Commit that file
-before the new frontend integration. Agent 2's frontend has been integrated,
-reviewed and corrected locally; its task commit is pending.
+provenance storage/tests are committed in `10a97d1`, with API wiring in `f7592c9`.
+The reviewed Agent 2 frontend is committed in `c342f28`. G1 grounding and the new
+two-part external Agent 1 assignment are implemented/prepared locally and await
+their task commits.
 The Docker preview needs a rebuild for these newer source changes. Agent 1's
 follow-up packet predates them; do not overwrite them with older replacements.
 
-1. Complete transcript-to-number grounding. Durable multi-recording provenance is implemented with an additive SQLite upgrade; secondary source metadata is outside the original financial integrity chain. Balance-query clarification, failure reset and next-turn handling are implemented; remaining field/intent combinations need broader conversation coverage.
-2. Full employer extraction/fuzzy confirmation and Hinglish normalization; safe support for English number transcripts only after measured samples.
-3. Complete G2 cross-pass comparison (currently configuration is rejected), G3 overpayment/plausibility questions and G6 duplicate guard. Current large-rate warning is included in the normal read-back, not a separate confirmation stage.
+1. Broaden supported language/conversation coverage. G1 numeric replay, query clarification and multi-recording provenance are implemented. Secondary source metadata is outside the original financial integrity chain; grounding is not a speech-accuracy or database-compromise guarantee.
+2. External Agent 1 Round 2 Part 1: complete employer extraction/resolution, safe cue normalization and distinct identity/new-employer acknowledgement while preserving final G5 consent. Send the generated single-file `Agent1/Round2/PART1_UPLOAD.md`.
+3. External Agent 1 Part 2: configurable staged G3 plausibility/overpayment and G6 duplicate acknowledgements with transaction rechecks. Refresh its source snapshot after Part 1 is accepted; the current Part 2 upload is a preview. G2 cross-pass comparison remains an optional separate task and is still rejected by configuration.
 4. Generated TTS cache retention, stronger per-profile/global retry limits and process-lock lifecycle cleanup. Original/converted recording retention is implemented. Use one worker until shared locking exists. Tighten upload limits at the deployment proxy too.
 5. Statement PDF plus Devanagari rendering check; complaint draft only after human authority review. No PDF endpoint is implemented yet.
 6. Self-host a Devanagari font subset, final PWA install icons/Android install check, spoken onboarding/voice selection, replay/autoplay and voice-confirm checks on real devices. Unsupported-browser/mic error text exists; numeric fallback is pending.
@@ -67,7 +69,7 @@ No live Gnani calls were made in this session. Provider credits remaining: **unk
 
 Normal Windows sandbox process creation is broken with `helper_unknown_error`. Approved shell commands work. This session did not repair Codex or change global machine security settings. Git ownership and Python temp-folder issues were worked around locally; see `windows-development.md`.
 
-Main is committed through `10a97d1`, with the API-wiring omission described above.
+Main is committed through `c342f28`, including the previous API-wiring fix.
 External Agent 2 completed `agent2/frontend-experience` through `dd061de` in
 `data/worktrees/agent2`. Its frontend was integrated into the coordinator checkout
 without merging its older backend. Original PLAN/HANDOFF reports and the

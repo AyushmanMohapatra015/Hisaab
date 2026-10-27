@@ -19,3 +19,6 @@ eval/corpus/**/*.mp3
 eval/corpus/**/*.m4a
 frontend/playwright-report/
 frontend/test-results/
+
+# Generated external-review snapshots
+Agent1/

@@ -179,6 +179,7 @@ def test_source_must_belong_to_worker_and_match_its_hash_at_both_boundaries(ledg
                     id=source,
                     worker_id=identity,
                     audio_sha256="evidence",
+                    stt_verbatim="आज शर्मा जी के यहाँ काम किया पाँच सौ दिहाड़ी",
                     status="PARSED",
                     created_at=service.now().isoformat(),
                 )
