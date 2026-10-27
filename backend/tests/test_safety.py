@@ -1,10 +1,18 @@
-from datetime import timedelta
+import json
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import update
 
+from app.ledger import service
 from app.ledger.models import conversation
-from app.ledger.service import Ledger, now
+from app.ledger.service import Ledger
+
+
+@pytest.fixture(autouse=True)
+def frozen_ledger_clock(monkeypatch):
+    monkeypatch.setattr(service, "now", lambda: datetime(2026, 10, 26, 12, tzinfo=ZoneInfo("Asia/Kolkata")))
 
 
 def test_failed_batch_rolls_back_every_entry_and_new_employer(tmp_path):
@@ -14,9 +22,19 @@ def test_failed_batch_rolls_back_every_entry_and_new_employer(tmp_path):
         worker,
         [
             dict(kind="WORK", employer="शर्मा जी", date="2026-10-26", days=1, rate_inr=500),
-            dict(kind="PAYMENT", employer="शर्मा जी", date="2026-10-26", amount_inr=-100),
+            dict(kind="PAYMENT", employer="शर्मा जी", date="2026-10-26", amount_inr=100),
         ],
     )
+    # Preparation now rejects invalid data; simulate corruption after a valid
+    # proposal to independently exercise confirmation's transactional boundary.
+    _, payload = ledger.state(worker)
+    payload["ops"][1]["amount_inr"] = -100
+    with ledger.transaction() as conn:
+        conn.execute(
+            update(conversation)
+            .where(conversation.c.worker_id == worker)
+            .values(payload_json=json.dumps(payload))
+        )
     with pytest.raises(ValueError):
         ledger.confirm(worker, batch, True)
     assert ledger.entries(worker) == []
@@ -36,7 +54,7 @@ def test_expiry_and_replaced_batch_never_write(tmp_path):
         conn.execute(
             update(conversation)
             .where(conversation.c.worker_id == worker)
-            .values(expires_at=(now() - timedelta(seconds=1)).isoformat())
+            .values(expires_at=(service.now() - timedelta(seconds=1)).isoformat())
         )
     with pytest.raises(ValueError):
         ledger.confirm(worker, new, True)

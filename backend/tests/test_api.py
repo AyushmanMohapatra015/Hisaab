@@ -166,3 +166,83 @@ def test_retry_after_retention_reports_expired_without_provider_calls(client):
     assert result["retry_allowed"] is False
     client.app.state.stt.transcribe.assert_not_awaited()
     assert client.get("/api/ledger", headers=headers).json() == []
+
+
+def test_zero_payment_asks_for_clarification_instead_of_server_error(client, tmp_path):
+    manifest = tmp_path / "zero.json"
+    manifest.write_text(json.dumps({"zero.wav": {"verbatim": "आज शर्मा जी से शून्य रुपये मिले"}}), encoding="utf-8")
+    client.app.state.stt.settings.mock_manifest = manifest
+    headers = profile(client)
+    response = client.post(
+        "/api/utterance", headers=headers, files={"audio": ("zero.wav", wav_bytes(), "audio/wav")}
+    )
+    assert response.status_code == 200
+    assert response.json()["state"] == "NEEDS_CLARIFICATION"
+    assert "batch_id" not in response.json()
+    assert client.get("/api/ledger", headers=headers).json() == []
+
+
+def test_confirm_rejects_a_corrupted_pending_operation_without_writes(client):
+    from sqlalchemy import update
+
+    from app.ledger.models import conversation
+
+    headers = profile(client)
+    result = client.post(
+        "/api/utterance", headers=headers, files={"audio": ("sample.wav", wav_bytes(), "audio/wav")}
+    ).json()
+    worker_id = client.app.state.ledger.authenticate(headers["Authorization"].split()[1])
+    _, payload = client.app.state.ledger.state(worker_id)
+    payload["ops"][0]["rate_inr"] = 500.9
+    with client.app.state.ledger.transaction() as conn:
+        conn.execute(
+            update(conversation)
+            .where(conversation.c.worker_id == worker_id)
+            .values(payload_json=json.dumps(payload))
+        )
+    response = client.post(
+        "/api/confirm", headers=headers, json={"batch_id": result["batch_id"], "answer": "yes"}
+    )
+    assert response.status_code == 409
+    assert client.get("/api/ledger", headers=headers).json() == []
+    assert client.get("/api/employers", headers=headers).json() == []
+
+
+def test_large_total_readback_cannot_turn_a_successful_commit_into_conflict(client, tmp_path):
+    manifest = tmp_path / "large.json"
+    manifest.write_text(
+        json.dumps({"large.wav": {"verbatim": "आज शर्मा जी के यहाँ तीन दिन काम किया पचास करोड़ दिहाड़ी"}}),
+        encoding="utf-8",
+    )
+    client.app.state.stt.settings.mock_manifest = manifest
+    headers = profile(client)
+    result = client.post(
+        "/api/utterance", headers=headers, files={"audio": ("large.wav", wav_bytes(), "audio/wav")}
+    ).json()
+    assert result["state"] == "AWAITING_CONFIRM", result
+    response = client.post(
+        "/api/confirm", headers=headers, json={"batch_id": result["batch_id"], "answer": "yes"}
+    )
+    assert response.status_code == 200
+    saved = response.json()
+    assert saved["state"] == "COMMITTED"
+    assert saved["balance_snapshot"][0]["balance_inr"] == 1500000000
+    assert saved["reply_text"] == "लिख लिया। पूरा हिसाब स्क्रीन पर देखें।"
+    assert len(client.get("/api/ledger", headers=headers).json()) == 1
+
+
+def test_tts_disk_failure_after_commit_still_reports_saved_entries(client):
+    from unittest.mock import AsyncMock
+
+    headers = profile(client)
+    result = client.post(
+        "/api/utterance", headers=headers, files={"audio": ("sample.wav", wav_bytes(), "audio/wav")}
+    ).json()
+    client.app.state.tts.synthesize = AsyncMock(side_effect=OSError("synthetic disk failure"))
+    response = client.post(
+        "/api/confirm", headers=headers, json={"batch_id": result["batch_id"], "answer": "yes"}
+    )
+    assert response.status_code == 200
+    assert response.json()["state"] == "COMMITTED"
+    assert response.json()["audio_unavailable"] is True
+    assert len(client.get("/api/ledger", headers=headers).json()) == 2

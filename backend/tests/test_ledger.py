@@ -1,6 +1,16 @@
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 import pytest
 
 from app.ledger.service import Ledger
+
+
+@pytest.fixture(autouse=True)
+def frozen_ledger_clock(monkeypatch):
+    monkeypatch.setattr(
+        "app.ledger.service.now", lambda: datetime(2026, 10, 26, 12, tzinfo=ZoneInfo("Asia/Kolkata"))
+    )
 
 
 def test_confirm_atomic_idempotent_void_and_integrity(tmp_path):

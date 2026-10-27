@@ -107,25 +107,30 @@ def create_app(settings: Settings | None = None):
         try:
             speech = await app.state.tts.synthesize(text, cfg.data_dir / "profiles" / identity / "tts")
             result["reply_audio_url"] = app.state.signer.url(speech.path)
-        except (SpeechError, ValueError):
+        except (SpeechError, ValueError, OSError):
             result["audio_unavailable"] = True
         return result
 
     async def confirmed(identity, batch, yes):
         _, pending = app.state.ledger.state(identity)
         app.state.ledger.confirm(identity, batch, yes)
-        text = (
-            phrases.REJECTED
-            if not yes
-            else phrases.UNDONE
-            if "target" in pending
-            else (phrases.SAVED + " " + phrases.balance(app.state.ledger.employers(identity)))
-        )
+        employers = app.state.ledger.employers(identity)
+        if not yes:
+            text = phrases.REJECTED
+        elif "target" in pending:
+            text = phrases.UNDONE
+        else:
+            try:
+                text = phrases.SAVED + " " + phrases.balance(employers)
+            except ValueError:
+                # The write has already succeeded. Unsupported spoken-number
+                # magnitudes must not turn a saved batch into a reported failure.
+                text = phrases.SAVED_TOTALS_ON_SCREEN
         return await reply(
             identity,
             "COMMITTED" if yes else "REJECTED",
             text,
-            balance_snapshot=app.state.ledger.employers(identity),
+            balance_snapshot=employers,
         )
 
     async def handle(identity, utterance_id, transcript, sha):
@@ -221,7 +226,10 @@ def create_app(settings: Settings | None = None):
             for op in result.ops
         ):
             warning += phrases.SAFETY
-        batch = ledger.prepare(identity, result.ops, sha, utterance_id)
+        try:
+            batch = ledger.prepare(identity, result.ops, sha, utterance_id)
+        except ValueError:
+            return await reply(identity, "NEEDS_CLARIFICATION", phrases.AGAIN, utterance_id=utterance_id)
         mark(utterance_id, status="AWAITING_CONFIRM")
         return await reply(
             identity,

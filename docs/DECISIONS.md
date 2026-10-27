@@ -16,3 +16,6 @@
 | 2026-10-26 | Approved unsandboxed shell commands for this session | Windows sandbox provisioning fails before process launch; no global security config was changed |
 | 2026-10-26 | Reject amount ranges before extraction in every numeric clarification; flag negated statements | Prevent dropping range tokens or interpreting denied payments as received money; clause-level negation stays pending |
 | 2026-10-26 | Sweep original/converted recordings on startup and hourly using utterance creation time | Enforce configured retention without rewriting ledger evidence; generated TTS caches remain a separate follow-up |
+| 2026-10-27 | Strict immutable operations validated at prepare and again inside confirm | Prevent numeric coercion and invalid stored payloads reaching the ledger; retain existing canonical/hash fields |
+| 2026-10-27 | Validate work dates against the IST date at each boundary | Backfill is about the entry date, not duration; a proposal can age out across midnight and remains dismissible |
+| 2026-10-27 | Retain COMMITTED status when post-save speech rendering/cache fails | A successful write must not be reported as a failed save; captions and numeric snapshots remain available |

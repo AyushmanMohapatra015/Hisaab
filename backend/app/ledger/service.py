@@ -4,7 +4,6 @@ import secrets
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -14,6 +13,7 @@ from app.nlu.normalize import normalize
 
 from .hashchain import entry_hash
 from .models import audit, conversation, employers, entries, metadata, utterances, workers
+from .validation import validate_operations
 
 
 def now():
@@ -94,15 +94,36 @@ class Ledger:
             self._state(conn, worker, state, payload)
 
     def prepare(self, worker, ops, audio_sha256="", utterance_id=None):
+        validated = validate_operations(ops, today=now().astimezone(ZoneInfo("Asia/Kolkata")).date())
         batch = uid()
         with self.transaction() as conn:
+            self._validate_source(conn, worker, utterance_id, audio_sha256)
             self._state(
                 conn,
                 worker,
                 "AWAITING_CONFIRM",
-                dict(batch_id=batch, ops=ops, audio_sha256=audio_sha256, utterance_id=utterance_id),
+                dict(
+                    batch_id=batch,
+                    ops=[op.pending_dict() for op in validated],
+                    audio_sha256=audio_sha256,
+                    utterance_id=utterance_id,
+                ),
             )
         return batch
+
+    def _validate_source(self, conn, worker, utterance_id, audio_sha256):
+        if type(audio_sha256) is not str:
+            raise ValueError("invalid_audio_evidence")
+        if utterance_id is not None:
+            if type(utterance_id) is not str or not utterance_id:
+                raise ValueError("invalid_utterance_source")
+            source = conn.execute(
+                select(utterances.c.audio_sha256).where(
+                    utterances.c.id == utterance_id, utterances.c.worker_id == worker
+                )
+            ).first()
+            if source is None or source.audio_sha256 != audio_sha256:
+                raise ValueError("invalid_utterance_source")
 
     def _active(self, conn, worker):
         rows = list(
@@ -153,6 +174,8 @@ class Ledger:
         conn.execute(insert(entries).values(**row))
 
     def confirm(self, worker, batch, answer):
+        if type(answer) is not bool:
+            raise ValueError("boolean_confirmation_required")
         with self.transaction() as conn:
             state = (
                 conn.execute(select(conversation).where(conversation.c.worker_id == worker))
@@ -162,12 +185,18 @@ class Ledger:
             if not state or state["state"] not in {"AWAITING_CONFIRM", "AWAITING_UNDO_CONFIRM"}:
                 raise ValueError("no_pending_batch")
             payload = json.loads(state["payload_json"])
-            if payload["batch_id"] != batch or datetime.fromisoformat(state["expires_at"]) <= now():
+            if type(payload) is not dict:
+                raise ValueError("invalid_pending_batch")
+            if payload.get("batch_id") != batch or datetime.fromisoformat(state["expires_at"]) <= now():
                 raise ValueError("batch_expired_or_replaced")
             if answer:
-                if "target" in payload:
-                    target = payload["target"]
-                    if target["id"] not in {r["id"] for r in self._active(conn, worker)}:
+                if state["state"] == "AWAITING_UNDO_CONFIRM":
+                    proposal = payload.get("target")
+                    if type(proposal) is not dict or type(proposal.get("id")) is not str:
+                        raise ValueError("invalid_undo_target")
+                    # Read authoritative fields, not mutable snapshot metadata.
+                    target = next((r for r in self._active(conn, worker) if r["id"] == proposal["id"]), None)
+                    if target is None:
                         raise ValueError("entry_already_voided")
                     self._append(
                         conn,
@@ -180,13 +209,19 @@ class Ledger:
                         ),
                     )
                 else:
-                    for op in payload["ops"]:
-                        if op["kind"] not in {"WORK", "PAYMENT", "ADVANCE"}:
-                            raise ValueError("invalid_operation")
+                    if "target" in payload or not {"ops", "audio_sha256", "utterance_id"} <= payload.keys():
+                        raise ValueError("invalid_pending_batch")
+                    validated = validate_operations(
+                        payload.get("ops"), today=now().astimezone(ZoneInfo("Asia/Kolkata")).date()
+                    )
+                    self._validate_source(
+                        conn, worker, payload.get("utterance_id"), payload.get("audio_sha256", "")
+                    )
+                    for op in validated:
                         employer_id = conn.scalar(
                             select(employers.c.id).where(
                                 employers.c.worker_id == worker,
-                                employers.c.name_norm == normalize(op["employer"]),
+                                employers.c.name_norm == normalize(op.employer),
                             )
                         )
                         if not employer_id:
@@ -195,37 +230,22 @@ class Ledger:
                                 insert(employers).values(
                                     id=employer_id,
                                     worker_id=worker,
-                                    name=op["employer"],
-                                    name_norm=normalize(op["employer"]),
+                                    name=op.employer,
+                                    name_norm=normalize(op.employer),
                                     created_at=now().isoformat(),
                                 )
                             )
-                        work = op["kind"] == "WORK"
-                        days = float(op["days"]) if work else None
-                        rate = int(op["rate_inr"]) if work else None
-                        amount = (
-                            int((Decimal(str(days)) * rate).quantize(Decimal(1), rounding=ROUND_HALF_UP))
-                            if work
-                            else op["amount_inr"]
-                        )
-                        if (
-                            not isinstance(amount, int)
-                            or isinstance(amount, bool)
-                            or amount < 0
-                            or (work and (days <= 0 or rate <= 0))
-                        ):
-                            raise ValueError("invalid_amount")
                         self._append(
                             conn,
                             worker,
                             dict(
                                 employer_id=employer_id,
                                 utterance_id=payload.get("utterance_id"),
-                                kind=op["kind"],
-                                work_date=op["date"],
-                                days=days,
-                                rate_inr=rate,
-                                amount_inr=amount,
+                                kind=op.kind,
+                                work_date=op.work_date,
+                                days=op.days,
+                                rate_inr=op.rate_inr,
+                                amount_inr=op.amount_inr,
                                 audio_sha256=payload.get("audio_sha256", ""),
                             ),
                         )

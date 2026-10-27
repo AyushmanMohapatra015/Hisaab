@@ -1,4 +1,4 @@
-# Hisaab status — 2026-10-26
+# Hisaab status — 2026-10-27
 
 **Current milestone: runnable offline vertical slice. The complete challenge submission and all P0 acceptance criteria are not yet done.**
 
@@ -17,7 +17,7 @@
 
 ## Verification
 
-- **91 backend tests pass** offline; includes all Appendix B examples, exhaustive 0–99,999 word round trips, API flow, rejection/isolation/expiry/replay, atomic rollback, integer rounding, voids, tamper detection, signed media and purge, HTTP retry/cache/cap, evaluation fixture-report labelling, ambiguous/negated amount regressions, recording retention and expired-audio retry.
+- **185 backend tests pass** offline; includes the prior parser/API/retention coverage plus strict operation validation at prepare/confirm, malformed stored payloads, source ownership, IST date boundaries, exact half-day serialization, authoritative undo and truthful post-commit speech failure handling. See `docs/changes/ledger-validation.md`.
 - **2 browser tests pass**, one desktop and one Pixel 5-sized Chromium emulation, covering onboarding, mock add, explicit confirm, ledger, void confirm, export, integrity and delete. No horizontal overflow in the checked phone state. This is not a physical Android/4G test.
 - Production TypeScript/Vite/PWA build passes; main JavaScript is **74.60 KB gzip**, CSS **1.81 KB gzip**.
 - Ruff passes for backend, scripts and evaluation code. `pip check` reports no broken dependencies. Runtime npm audit reports zero vulnerabilities; build-tool dependencies were not included in that runtime-only result.
@@ -29,6 +29,11 @@
 ## Next implementation work
 
 Two follow-up tasks completed: amount ranges are rejected before extraction during clarification, and negated statements cannot propose positive entries; original/converted recordings now expire on startup/hourly sweeps under `AUDIO_RETENTION_DAYS`. Details and remaining limitations: `docs/changes/parser-safety.md` and `docs/changes/audio-retention.md`. The external Agent1 upload is an older snapshot; reconcile its advice against current code.
+
+2026-10-27: strict ledger-boundary validation is now implemented and tested locally
+(Package A scope), preserving recording retention. It is not yet committed by the
+coordinator or loaded into the existing Docker preview. Agent 1's follow-up packet
+also predates this change; do not overwrite it with a returned broad replacement.
 
 1. Complete number grounding at the complete-parse boundary, pending-state provenance/clarification handling and conversation tests, especially ambiguous balance questions and repeated clarification failures.
 2. Full employer extraction/fuzzy confirmation and Hinglish normalization; safe support for English number transcripts only after measured samples.
@@ -56,4 +61,10 @@ No live Gnani calls were made in this session. Provider credits remaining: **unk
 
 Normal Windows sandbox process creation is broken with `helper_unknown_error`. Approved shell commands work. This session did not repair Codex or change global machine security settings. Git ownership and Python temp-folder issues were worked around locally; see `windows-development.md`.
 
-All new application files are saved in the worktree. No Git commit, public deployment, post or challenge submission has been made.
+The baseline and parser/retention changes are now committed on main through `f041dde`.
+Agent 2's frontend checkout is prepared on `agent2/frontend-experience` in
+`data/worktrees/agent2`; the external agent has not been launched here. Its task
+is the landing page and safe frontend improvements, with backend files read-only.
+Agent 1's response has been triaged in `docs/agents/AGENT1_RESPONSE_TRIAGE.md`;
+its proposed replacements have not been applied wholesale. No public deployment,
+post or challenge submission has been made.
