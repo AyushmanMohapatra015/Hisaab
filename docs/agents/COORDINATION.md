@@ -6,11 +6,11 @@ Use multiple agents extensively to improve implementation and review quality. Th
 
 ## Before running several implementation agents
 
-The current Git repository has no commits. First review and commit the existing scaffold on the coordinator branch. Do not let each agent independently claim/stage the shared untracked scaffold. Use an explicit reviewed source list, inspect the staged diff, ensure no `.env`, credentials, recordings, local databases, generated bundles or dependency directories are staged, run the baseline checks, then commit.
+The coordinator branch is `main`, committed through `10a97d1`. The provenance API wiring in `backend/app/main.py` is still locally modified and needs its follow-up commit. Frontend integration is also locally modified; preserve both streams and unrelated task documents. Use explicit source paths, inspect staged diffs and keep credentials, recordings, databases, generated bundles and dependency directories out of commits.
 
 Do not treat `git diff --check` as a complete review of an untracked scaffold: untracked files do not appear in an ordinary diff. The coordinator must inspect the staged baseline.
 
-After the baseline exists, create a branch/worktree for each implementation stream. A possible workspace-local location is the ignored `data/worktrees/agent1` tree; the coordinator should choose and record the actual paths. Each worktree gets its own `.venv`, editable install, `node_modules`, data directory and test ports. Do not share application databases, browser profiles or bearer tokens.
+Create a branch/worktree for each external implementation stream. Each worktree gets its own `.venv`, editable install, `node_modules`, data directory and test ports. Do not share application databases, browser profiles or bearer tokens. Coordinator-directed agents editing the primary checkout must have disjoint, explicit file ownership.
 
 Do not change global Git trust settings or machine security policy to facilitate this. Use the existing environment's approval mechanism where needed. Filesystem permissions still apply to worktree and `.git` operations.
 
@@ -20,11 +20,19 @@ Do not change global Git trust settings or machine security policy to facilitate
 |---|---|---|---|
 | Coordinator | Product scope, shared contracts, integration/review, live verification and deployment decisions | Main branch; summary docs; dependency/config integration; final acceptance | Reviews every stream |
 | Agent 1 | Transaction safety, parsing, employer resolution, conversation, ledger validation and adversarial tests | NLU, ledger, conversation modules; main.py; schemas/config while reserved | Publishes a short contract first |
-| Agent 2 | Phone UX, audio interaction/accessibility, installable PWA, statement PDF | Frontend; new PDF module/templates; focused UI/PDF tests | Read-only routes/ledger; propose endpoint patch for coordinator/Agent 1 to apply |
+| Agent 2 | Animated public landing page, phone UX, audio interaction/accessibility and installable PWA | Frontend; focused browser/UI tests; own handoff docs | Read-only backend/ledger; see AGENT2_PACKET.md; PDF remains coordinator-owned |
 | Agent 3 | Speech reliability, privacy lifecycle, bounded evaluation and reproducible fixture infrastructure | Gnani/audio adapters; eval tools; retention service; focused provider/eval tests | Consumes agreed conversation/evidence interfaces; proposes main.py/config/schema changes |
 | Review pass | Independent adversarial review of completed diff | Findings and minimal reproduction tests in its own branch | Starts after implementation milestone; author fixes findings |
 
-These are proposed next assignments, not claims that Agents 2/3 have been launched or finished. With limited concurrency, run implementation streams selectively and use the spare slot for review. Do not add agents merely to fill slots.
+Agent 2's external implementation is complete and has been reviewed/integrated locally. Agent 3 remains a proposed assignment. Run implementation streams selectively and use a spare slot for review.
+
+Agent 2 integration update: its dedicated worktree remains at
+`D:/Gnani.ai_Project/data/worktrees/agent2`, branch
+`agent2/frontend-experience`, base `f041dde`, actual final tip `dd061de`. Frontend
+changes were integrated into main's working tree without replacing the newer
+backend. See `docs/changes/frontend-integration.md` for review fixes and actual
+checks. Its assignment remains in `AGENT2_PACKET.md`; reserved external-agent
+ports are 5174/8110/8111, while coordinator ports stay 5173/8000/8001.
 
 ## Shared-file rule
 

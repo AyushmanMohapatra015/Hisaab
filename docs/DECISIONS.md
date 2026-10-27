@@ -24,3 +24,6 @@
 | 2026-10-27 | Store ordered recording links separately from canonical financial entries | Preserve historical hashes while retaining statement, accepted clarifications and spoken confirmation; secondary links are outside the original integrity chain |
 | 2026-10-27 | Backfill only actual legacy utterance references with matching owner/hash | Historical clarification sources cannot be reconstructed reliably; never guess evidence |
 | 2026-10-27 | Reject retries of recordings superseded by a later upload | Prevent an older failed turn from replacing current confirmation or clarification state; use SQLite insertion order even when timestamps match |
+| 2026-10-27 | Serve landing and worker as real HTML entries at `/` and `/app/` | Support direct links/reloads through the current static server while keeping the illustrative landing separate from real ledger actions |
+| 2026-10-27 | Register the PWA only from `/app/` and retire the former root-scoped Hisaab worker | Keep landing navigation separate and preserve static-only caching without storing authenticated API/media responses |
+| 2026-10-27 | Cancel media and requests on deletion/session changes; ignore stale responses | Release the microphone and prevent a previous profile's reply or 401 from changing a new profile's UI/token |

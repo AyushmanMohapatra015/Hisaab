@@ -1,3 +1,5 @@
+export const sessionExpiredEvent = 'hisaab-session-expired'
+
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers)
   const token = localStorage.getItem('hisaab-token')
@@ -5,7 +7,11 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   if (options.body && !(options.body instanceof FormData)) headers.set('Content-Type', 'application/json')
   const response = await fetch(path, { ...options, headers, cache: 'no-store' })
   if (!response.ok) {
-    if (response.status === 401) localStorage.removeItem('hisaab-token')
+    // A late response from an older profile must never sign out a newer one.
+    if (response.status === 401 && token && localStorage.getItem('hisaab-token') === token) {
+      localStorage.removeItem('hisaab-token')
+      window.dispatchEvent(new CustomEvent(sessionExpiredEvent, { detail: { token } }))
+    }
     throw new Error(`request_${response.status}`)
   }
   return response.status === 204 ? undefined as T : response.json()

@@ -1,6 +1,6 @@
 # Hisaab status — 2026-10-27
 
-**Current milestone: runnable offline vertical slice. The complete challenge submission and all P0 acceptance criteria are not yet done.**
+**Current milestone: runnable offline vertical slice with integrated animated landing page and separate worker app. The complete challenge submission and all P0 acceptance criteria are not yet done.**
 
 ## Implemented
 
@@ -10,7 +10,7 @@
 - P0.4/5: Hindi normalization, strict 0–99 lookup and compound/fraction number parser, Hindi number rendering, conservative intent/field parsing, missing-field and ambiguity handling, read-back templates. Full Hinglish/English-number coverage and all safety gates are not complete.
 - P0.6: SQLite WAL, hashed profile tokens, atomic multi-entry confirmation, five-minute pending expiry, append-only voids, balances and per-worker integrity chain. Different turns invalidate stale confirmation buttons.
 - P0.7: Profile, utterance, confirm, retry, employers, ledger, balance, void confirmation, health, integrity, JSON export, deletion and signed media.
-- P0.8: Hindi home/onboarding, employer ledger, listening controls, confirmation sheet, captions, playback/retry, settings/export/delete, labelled mock examples. Initial PWA manifest and static-only service-worker caching.
+- P0.8: Public landing with CSS 3D wage slip at `/`; Hindi worker app at `/app/` with onboarding, employer ledger, confirmation, captions, playback/retry, export/delete and labelled mock examples. Direct links/reloads work. PWA registration is scoped to `/app/`, with legacy root-worker cleanup and static-only caching. Session changes cancel capture/media/requests and clear private UI.
 - P0.10: Initial bounded isolated-utterance eval/cache/report harness and whole-clip RMS noise mixer. No real corpus evaluation performed.
 - P0.11: Separate synthetic demo seed profile script.
 - Supporting work: twelve-item live API checklist, 60 bilingual situation cards, user-test template, decisions and Windows troubleshooting.
@@ -18,12 +18,13 @@
 ## Verification
 
 - **238 backend tests pass** offline; includes prior parser/API/retention/strict-ledger coverage, 33 query-clarification cases and 20 multi-recording provenance cases. Upgrade tests preserve historical entry fields and chain hashes. See `docs/changes/ledger-validation.md`, `docs/changes/balance-clarification.md` and `docs/changes/multi-recording-provenance.md`.
-- **2 browser tests pass**, one desktop and one Pixel 5-sized Chromium emulation, covering onboarding, mock add, explicit confirm, ledger, void confirm, export, integrity and delete. No horizontal overflow in the checked phone state. This is not a physical Android/4G test.
-- Production TypeScript/Vite/PWA build passes; main JavaScript is **74.60 KB gzip**, CSS **1.81 KB gzip**.
+- **37 browser checks pass**: 30 functional cases across desktop Chrome and Pixel 5-sized emulation, plus 7 screenshot capture cases. Includes ledger/void/export/delete, landing isolation/confirmation, pause/resume, reduced motion, direct routes, PWA scope/legacy migration, offline API cache exclusion, microphone cancellation and stale-session responses. Fresh desktop/320px landing and worker confirmation screenshots were inspected. This is not a physical Android/4G test or an automatic visual-diff approval. See `docs/changes/frontend-integration.md`.
+- Production TypeScript/Vite/PWA build passes. Initial JavaScript: landing **73.00 KB gzip**, worker **78.94 KB gzip** including Workbox registration; CSS **3.70/1.81 KB gzip**, respectively.
 - Ruff passes for backend, scripts and evaluation code. `pip check` reports no broken dependencies. Runtime npm audit reports zero vulnerabilities; build-tool dependencies were not included in that runtime-only result.
 - Mock speech smoke and synthetic seed run successfully. Seed credentials stay in ignored `data/demo-profile.json`.
-- Docker image builds; Compose config validates. Packaged smoke passes with container networking disabled.
+- The Docker image/Compose config and packaged offline smoke passed at the earlier milestone. The integrated frontend/backend source has been verified locally; a new Docker image was not built in this task.
 - Local preview runs at `http://localhost:8000`; Docker health is healthy and `/api/health` confirms mock mode, zero allowed live attempts and an unmeasured provider balance. Data persists in the Compose volume. `docker compose stop` stops the preview without deleting data.
+- Latest integrated landing/worker preview runs locally at `http://127.0.0.1:8002/` and `/app/`, using separate ignored `data/integration-preview` storage, mock mode and zero live attempts. The Docker preview on 8000 remains older until rebuilt.
 - Starlette emits a deprecation warning about its current httpx-based TestClient. Tests work; dependency locking/upgrading this test adapter remains maintenance work.
 
 ## Next implementation work
@@ -33,7 +34,10 @@ Two follow-up tasks completed: amount ranges are rejected before extraction duri
 2026-10-27: strict ledger-boundary validation is committed through `7a2e7e5`
 (Package A scope), preserving recording retention. Balance-query clarification
 (Package B scope) is committed through `5bbad08`. Durable multi-recording
-provenance is implemented/tested locally and awaits its task commit.
+provenance storage/tests are committed in `10a97d1`; its API wiring in
+`backend/app/main.py` was omitted and remains locally modified. Commit that file
+before the new frontend integration. Agent 2's frontend has been integrated,
+reviewed and corrected locally; its task commit is pending.
 The Docker preview needs a rebuild for these newer source changes. Agent 1's
 follow-up packet predates them; do not overwrite them with older replacements.
 
@@ -63,10 +67,11 @@ No live Gnani calls were made in this session. Provider credits remaining: **unk
 
 Normal Windows sandbox process creation is broken with `helper_unknown_error`. Approved shell commands work. This session did not repair Codex or change global machine security settings. Git ownership and Python temp-folder issues were worked around locally; see `windows-development.md`.
 
-The baseline, parser/retention, strict ledger and balance clarification changes are committed on main through `5bbad08`.
-Agent 2's frontend checkout is prepared on `agent2/frontend-experience` in
-`data/worktrees/agent2`; the external agent has not been launched here. Its task
-is the landing page and safe frontend improvements, with backend files read-only.
+Main is committed through `10a97d1`, with the API-wiring omission described above.
+External Agent 2 completed `agent2/frontend-experience` through `dd061de` in
+`data/worktrees/agent2`. Its frontend was integrated into the coordinator checkout
+without merging its older backend. Original PLAN/HANDOFF reports and the
+coordinator's corrections/verification are retained; see the integration review.
 Agent 1's response has been triaged in `docs/agents/AGENT1_RESPONSE_TRIAGE.md`;
 its proposed replacements have not been applied wholesale. No public deployment,
 post or challenge submission has been made.

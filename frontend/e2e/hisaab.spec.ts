@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test'
 
+// ── Existing worker test — updated URL from / to /app/ ──
 test('worker confirms a batch, checks the ledger, voids payment, exports and deletes', async ({page}) => {
-  await page.goto('/')
+  await page.goto('/app/')
   await expect(page.getByText('अभ्यास मोड · तय उदाहरण और बीप की आवाज़')).toBeVisible()
   await page.getByRole('button',{name:'शुरू करें →'}).click()
   await page.getByRole('button',{name:'＋ काम और पैसे का उदाहरण'}).click()
@@ -29,4 +30,58 @@ test('worker confirms a batch, checks the ledger, voids payment, exports and del
   await page.getByRole('button',{name:'हाँ, सारा डेटा मिटाएँ',exact:true}).click()
   await expect(page.getByRole('button',{name:'शुरू करें →'})).toBeVisible()
   expect(await page.evaluate(()=>localStorage.getItem('hisaab-token'))).toBeNull()
+})
+
+// ── Landing page tests ──
+test('landing loads and CTA links to worker app', async ({page}) => {
+  await page.goto('/')
+  // Hero content is visible
+  await expect(page.getByRole('heading', {name: 'बोल दो, हिसाब पक्का।'})).toBeVisible()
+  await expect(page.getByText('Speak your work and payments')).toBeVisible()
+  // Primary CTA links to /app/
+  const cta = page.getByRole('link', {name: /Open Hisaab/}).first()
+  await expect(cta).toBeVisible()
+  await expect(cta).toHaveAttribute('href', '/app/')
+  // No horizontal overflow
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
+})
+
+test('landing creates no profile, recording, or ledger mutation', async ({page}) => {
+  const apiCalls: string[] = []
+  page.on('request', req => { if (req.url().includes('/api/')) apiCalls.push(req.url()) })
+  await page.goto('/')
+  // Wait for page to settle
+  await page.waitForTimeout(1500)
+  // No profile token set
+  expect(await page.evaluate(()=>localStorage.getItem('hisaab-token'))).toBeNull()
+  // No API calls to /api/profile or /api/utterance
+  await page.waitForTimeout(500)
+  expect(apiCalls).toHaveLength(0)
+})
+
+test('landing sections and navigation work', async ({page}) => {
+  await page.goto('/')
+  // How it works section
+  await expect(page.getByRole('heading', {name: 'How it works'})).toBeVisible()
+  await expect(page.getByRole('heading', {name: 'Speak'})).toBeVisible()
+  await expect(page.getByRole('heading', {name: 'Check'})).toBeVisible()
+  await expect(page.getByRole('heading', {name: 'Save'})).toBeVisible()
+  // Trust section
+  await expect(page.getByRole('heading', {name: 'Your record, your control'})).toBeVisible()
+  // Illustrative example label
+  await expect(page.getByText('Illustrative example')).toBeVisible()
+  // Footer CTA
+  const footerCta = page.getByRole('link', {name: /Open Hisaab/}).last()
+  await expect(footerCta).toHaveAttribute('href', '/app/')
+  // No horizontal overflow
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
+})
+
+test('direct /app/ load works against production build', async ({page}) => {
+  await page.goto('/app/')
+  await expect(page.getByText('बोल दो, हिसाब पक्का।')).toBeVisible()
+  await expect(page.getByRole('button',{name:'शुरू करें →'})).toBeVisible()
+  // Refresh should still work
+  await page.reload()
+  await expect(page.getByRole('button',{name:'शुरू करें →'})).toBeVisible()
 })

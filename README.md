@@ -23,7 +23,7 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173`. The default is **offline mock mode**: use the labelled example buttons. STT uses explicit fixture transcripts and TTS plays a synthetic beep, not Hindi speech. Unknown recordings fail rather than returning a fabricated transcript. No provider calls or credits are used. There is no external font/CDN request; the initial UI uses the phone's system Devanagari font.
+Open `http://localhost:5173` for the public landing page and `http://localhost:5173/app/` for the Hindi worker ledger. The default is **offline mock mode**: use the labelled example buttons. STT uses explicit fixture transcripts and TTS plays a synthetic beep, not Hindi speech. Unknown recordings fail rather than returning a fabricated transcript. No provider calls or credits are used. There is no external font/CDN request; the UI uses the phone's system Devanagari font. Override `HISAAB_BACKEND_URL` when the development backend is not at `http://127.0.0.1:8000`.
 
 For real microphone recordings, install **ffmpeg** and add it to PATH, or use Docker. Chrome on Android normally records WebM/Opus, which is converted to mono 16 kHz WAV on the server. Localhost is allowed for microphone access; a phone requires a trusted HTTPS endpoint.
 
@@ -33,7 +33,7 @@ For real microphone recordings, install **ffmpeg** and add it to PATH, or use Do
 docker compose up --build
 ```
 
-Open `http://localhost:8000`. Docker includes ffmpeg, Devanagari fonts and PDF system dependencies. Data is in the persistent `hisaab-data` volume; `docker compose down` preserves it. PDF endpoints are still pending. One Uvicorn worker is intentional: per-profile conversation locks currently live in that process. Run behind an HTTPS proxy before phone testing; this Compose configuration binds to loopback.
+Open `http://localhost:8000` for the landing page or `http://localhost:8000/app/` for the ledger. Docker includes ffmpeg, Devanagari fonts and PDF system dependencies. Data is in the persistent `hisaab-data` volume; `docker compose down` preserves it. PDF endpoints are still pending. One Uvicorn worker is intentional: per-profile conversation locks currently live in that process. Run behind an HTTPS proxy before phone testing; this Compose configuration binds to loopback.
 
 ## Verify offline
 
@@ -49,7 +49,7 @@ npx playwright test
 
 The test command's basetemp is disposable and must stay inside `data/`. It avoids this machine's pre-existing Windows temp ownership issue. Tests include every Appendix B number, round trips for all 100,000 values from zero to 99,999, isolated profiles, atomic confirmation, voids, integrity tampering, provider retries/caching, and HTTP add/confirm/undo/delete. HTTP provider calls are mocked. A successful mock test does **not** establish speech accuracy, TTS quality, PDF shaping or mobile latency.
 
-The browser checks use installed Google Chrome, the production frontend build and a separate mock database on port 8001. Chrome must be installed and that port free. The two checks use desktop and Pixel 5-sized viewports; they do not replace physical Android testing.
+The browser checks use installed Google Chrome, the production frontend build and a separate mock database on port 8001. Chrome must be installed and that port free. There are 30 functional cases across desktop and Pixel 5-sized viewports plus 7 screenshot capture cases, including 320px/393px and reduced motion. They do not replace physical Android testing. `HISAAB_E2E_PORT` and `HISAAB_E2E_DATA_DIR` override the isolated server/data location. See [frontend integration review](docs/changes/frontend-integration.md).
 
 ## Connect Gnani deliberately
 
