@@ -12,7 +12,9 @@ from sqlalchemy import create_engine, delete, event, insert, select, update
 from app.nlu.normalize import normalize
 
 from .hashchain import entry_hash
-from .models import audit, conversation, employers, entries, metadata, utterances, workers
+from .migrations import migrate_schema
+from .models import audit, conversation, employers, entries, entry_sources, metadata, utterances, workers
+from .provenance import pending_sources, source, source_ids
 from .validation import validate_operations
 
 
@@ -36,6 +38,7 @@ class Ledger:
             dbapi_conn.execute("PRAGMA journal_mode=WAL")
 
         metadata.create_all(self.engine)
+        migrate_schema(self.engine)
 
     @contextmanager
     def transaction(self):
@@ -68,6 +71,14 @@ class Ledger:
             )
 
     def _state(self, conn, worker, state, payload):
+        previous = (
+            conn.execute(select(conversation).where(conversation.c.worker_id == worker)).mappings().first()
+        )
+        if previous:
+            old_payload = json.loads(previous["payload_json"])
+            old_ids = self._financial_source_ids(previous["state"], old_payload)
+            if not set(old_ids) <= set(source_ids(payload)):
+                self._mark_sources(conn, worker, old_ids, "REJECTED")
         conn.execute(delete(conversation).where(conversation.c.worker_id == worker))
         conn.execute(
             insert(conversation).values(
@@ -87,17 +98,50 @@ class Ledger:
             )
         if row and datetime.fromisoformat(row["expires_at"]) > now():
             return row["state"], json.loads(row["payload_json"])
+        if row:
+            with self.transaction() as conn:
+                latest = (
+                    conn.execute(select(conversation).where(conversation.c.worker_id == worker))
+                    .mappings()
+                    .first()
+                )
+                if latest and datetime.fromisoformat(latest["expires_at"]) > now():
+                    return latest["state"], json.loads(latest["payload_json"])
+                if latest:
+                    payload = json.loads(latest["payload_json"])
+                    self._mark_sources(
+                        conn, worker, self._financial_source_ids(latest["state"], payload), "REJECTED"
+                    )
+                    conn.execute(delete(conversation).where(conversation.c.worker_id == worker))
         return "IDLE", {}
+
+    def _financial_source_ids(self, state, payload):
+        financial = state in {"AWAITING_CONFIRM", "AWAITING_UNDO_CONFIRM"} or (
+            state == "AWAITING_CLARIFICATION"
+            and isinstance(payload, dict)
+            and payload.get("result", {}).get("intent") == "ADD_ENTRIES"
+        )
+        return source_ids(payload) if financial else []
+
+    def _mark_sources(self, conn, worker, ids, status):
+        if ids:
+            query = update(utterances).where(utterances.c.worker_id == worker, utterances.c.id.in_(ids))
+            if status != "COMMITTED":
+                query = query.where(utterances.c.status != "COMMITTED")
+            conn.execute(query.values(status=status))
 
     def set_state(self, worker, state, payload):
         with self.transaction() as conn:
             self._state(conn, worker, state, payload)
 
-    def prepare(self, worker, ops, audio_sha256="", utterance_id=None):
+    def prepare(self, worker, ops, audio_sha256="", utterance_id=None, *, sources=None):
         validated = validate_operations(ops, today=now().astimezone(ZoneInfo("Asia/Kolkata")).date())
+        sources = pending_sources(utterance_id, audio_sha256, sources)
         batch = uid()
         with self.transaction() as conn:
             self._validate_source(conn, worker, utterance_id, audio_sha256)
+            for item in sources:
+                self._validate_source(conn, worker, item["utterance_id"], item["audio_sha256"])
             self._state(
                 conn,
                 worker,
@@ -107,6 +151,7 @@ class Ledger:
                     ops=[op.pending_dict() for op in validated],
                     audio_sha256=audio_sha256,
                     utterance_id=utterance_id,
+                    sources=sources,
                 ),
             )
         return batch
@@ -134,14 +179,27 @@ class Ledger:
         voided = {r["voids_entry_id"] for r in rows if r["kind"] == "VOID"}
         return [dict(r) for r in rows if r["kind"] != "VOID" and r["id"] not in voided]
 
-    def prepare_void(self, worker, entry_id=None):
+    def prepare_void(self, worker, entry_id=None, *, utterance_id=None, audio_sha256=""):
         with self.transaction() as conn:
+            sources = pending_sources(utterance_id, audio_sha256)
+            self._validate_source(conn, worker, utterance_id, audio_sha256)
             active = self._active(conn, worker)
             target = next((r for r in reversed(active) if entry_id is None or r["id"] == entry_id), None)
             if not target:
                 raise ValueError("entry_not_found")
             batch = uid()
-            self._state(conn, worker, "AWAITING_UNDO_CONFIRM", dict(batch_id=batch, target=target))
+            self._state(
+                conn,
+                worker,
+                "AWAITING_UNDO_CONFIRM",
+                dict(
+                    batch_id=batch,
+                    target=target,
+                    utterance_id=utterance_id,
+                    audio_sha256=audio_sha256,
+                    sources=sources,
+                ),
+            )
         return batch
 
     def _append(self, conn, worker, values):
@@ -172,8 +230,15 @@ class Ledger:
         row.update(values)
         row["entry_hash"] = entry_hash(row)
         conn.execute(insert(entries).values(**row))
+        return row["id"]
 
-    def confirm(self, worker, batch, answer):
+    def _attach_sources(self, conn, worker, entry_id, sources):
+        for position, item in enumerate(sources):
+            conn.execute(
+                insert(entry_sources).values(entry_id=entry_id, worker_id=worker, position=position, **item)
+            )
+
+    def confirm(self, worker, batch, answer, *, confirmation_source=None):
         if type(answer) is not bool:
             raise ValueError("boolean_confirmation_required")
         with self.transaction() as conn:
@@ -189,7 +254,29 @@ class Ledger:
                 raise ValueError("invalid_pending_batch")
             if payload.get("batch_id") != batch or datetime.fromisoformat(state["expires_at"]) <= now():
                 raise ValueError("batch_expired_or_replaced")
+            confirmation = None
+            if confirmation_source is not None:
+                if type(confirmation_source) is not dict or set(confirmation_source) != {
+                    "utterance_id",
+                    "audio_sha256",
+                }:
+                    raise ValueError("invalid_confirmation_source")
+                self._validate_source(
+                    conn, worker, confirmation_source["utterance_id"], confirmation_source["audio_sha256"]
+                )
+                if confirmation_source["utterance_id"] is None:
+                    raise ValueError("invalid_confirmation_source")
+                confirmation = source(**confirmation_source, role="CONFIRMATION")
+                if confirmation["utterance_id"] in source_ids(payload):
+                    raise ValueError("reused_confirmation_source")
             if answer:
+                sources = pending_sources(
+                    payload.get("utterance_id"), payload.get("audio_sha256", ""), payload.get("sources")
+                )
+                for item in sources:
+                    self._validate_source(conn, worker, item["utterance_id"], item["audio_sha256"])
+                if confirmation:
+                    sources.append(confirmation)
                 if state["state"] == "AWAITING_UNDO_CONFIRM":
                     proposal = payload.get("target")
                     if type(proposal) is not dict or type(proposal.get("id")) is not str:
@@ -198,7 +285,7 @@ class Ledger:
                     target = next((r for r in self._active(conn, worker) if r["id"] == proposal["id"]), None)
                     if target is None:
                         raise ValueError("entry_already_voided")
-                    self._append(
+                    entry_id = self._append(
                         conn,
                         worker,
                         dict(
@@ -206,8 +293,11 @@ class Ledger:
                             kind="VOID",
                             work_date=target["work_date"],
                             voids_entry_id=target["id"],
+                            utterance_id=payload.get("utterance_id"),
+                            audio_sha256=payload.get("audio_sha256", ""),
                         ),
                     )
+                    self._attach_sources(conn, worker, entry_id, sources)
                 else:
                     if "target" in payload or not {"ops", "audio_sha256", "utterance_id"} <= payload.keys():
                         raise ValueError("invalid_pending_batch")
@@ -235,7 +325,7 @@ class Ledger:
                                     created_at=now().isoformat(),
                                 )
                             )
-                        self._append(
+                        entry_id = self._append(
                             conn,
                             worker,
                             dict(
@@ -249,18 +339,23 @@ class Ledger:
                                 audio_sha256=payload.get("audio_sha256", ""),
                             ),
                         )
-            if payload.get("utterance_id"):
-                conn.execute(
-                    update(utterances)
-                    .where(utterances.c.id == payload["utterance_id"], utterances.c.worker_id == worker)
-                    .values(status="COMMITTED" if answer else "REJECTED")
-                )
+                        self._attach_sources(conn, worker, entry_id, sources)
+            ids = source_ids(payload)
+            if confirmation:
+                ids.append(confirmation["utterance_id"])
+            self._mark_sources(conn, worker, ids, "COMMITTED" if answer else "REJECTED")
             conn.execute(delete(conversation).where(conversation.c.worker_id == worker))
             conn.execute(
                 insert(audit).values(
                     worker_id=worker,
                     event="CONFIRMED" if answer else "REJECTED",
-                    detail_json=json.dumps({"batch_id": batch}),
+                    detail_json=json.dumps(
+                        {
+                            "batch_id": batch,
+                            "source_utterance_ids": ids,
+                            "confirmation_method": "voice" if confirmation else "button",
+                        }
+                    ),
                     created_at=now().isoformat(),
                 )
             )
@@ -273,9 +368,28 @@ class Ledger:
                     select(entries).where(entries.c.worker_id == worker).order_by(entries.c.seq.desc())
                 ).mappings()
             ]
+            sources = (
+                conn.execute(
+                    select(
+                        entry_sources,
+                        utterances.c.original_filename,
+                        utterances.c.stt_verbatim,
+                        utterances.c.created_at,
+                    )
+                    .join(utterances, entry_sources.c.utterance_id == utterances.c.id)
+                    .where(entry_sources.c.worker_id == worker, utterances.c.worker_id == worker)
+                    .order_by(entry_sources.c.position)
+                )
+                .mappings()
+                .all()
+            )
+            by_entry = {}
+            for item in sources:
+                by_entry.setdefault(item["entry_id"], []).append(dict(item))
         voided = {r["voids_entry_id"] for r in rows if r["kind"] == "VOID"}
         for row in rows:
             row["status"] = "VOIDED" if row["id"] in voided else "ACTIVE"
+            row["sources"] = by_entry.get(row["id"], [])
         return [r for r in rows if employer_id is None or r["employer_id"] == employer_id]
 
     def employers(self, worker):
@@ -315,6 +429,25 @@ class Ledger:
         with self.transaction() as conn:
             # This explicit user-requested purge is the sole append-only exception.
             conn.exec_driver_sql("PRAGMA defer_foreign_keys=ON")
-            for table in (conversation, audit, entries, utterances, employers):
+            for table in (conversation, audit, entry_sources, entries, utterances, employers):
                 conn.execute(delete(table).where(table.c.worker_id == worker))
             conn.execute(delete(workers).where(workers.c.id == worker))
+
+    def export_utterances(self, worker):
+        with self.engine.connect() as conn:
+            return [
+                dict(row)
+                for row in conn.execute(
+                    select(
+                        utterances.c.id,
+                        utterances.c.original_filename,
+                        utterances.c.audio_sha256,
+                        utterances.c.stt_verbatim,
+                        utterances.c.stt_itn,
+                        utterances.c.status,
+                        utterances.c.created_at,
+                    )
+                    .where(utterances.c.worker_id == worker)
+                    .order_by(utterances.c.created_at, utterances.c.id)
+                ).mappings()
+            ]

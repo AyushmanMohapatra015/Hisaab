@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Float, ForeignKey, Integer, MetaData, String, Table, Text
+from sqlalchemy import Column, Float, ForeignKey, Integer, MetaData, String, Table, Text, UniqueConstraint
 
 metadata = MetaData()
 workers = Table(
@@ -25,6 +25,7 @@ utterances = Table(
     Column("worker_id", ForeignKey("workers.id"), nullable=False),
     Column("audio_path", String),
     Column("audio_sha256", String),
+    Column("original_filename", String),
     Column("duration_ms", Integer),
     Column("stt_verbatim", Text),
     Column("stt_itn", Text),
@@ -59,6 +60,17 @@ conversation = Table(
     Column("state", String, nullable=False),
     Column("payload_json", Text, nullable=False),
     Column("expires_at", String, nullable=False),
+)
+entry_sources = Table(
+    "entry_sources",
+    metadata,
+    Column("entry_id", ForeignKey("entries.id"), primary_key=True),
+    Column("utterance_id", ForeignKey("utterances.id"), primary_key=True),
+    Column("worker_id", ForeignKey("workers.id"), nullable=False),
+    Column("position", Integer, nullable=False),
+    Column("role", String, nullable=False),
+    Column("audio_sha256", String, nullable=False),
+    UniqueConstraint("entry_id", "position"),
 )
 audit = Table(
     "audit_log",

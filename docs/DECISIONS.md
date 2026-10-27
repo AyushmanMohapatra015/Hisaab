@@ -21,3 +21,6 @@
 | 2026-10-27 | Retain COMMITTED status when post-save speech rendering/cache fails | A successful write must not be reported as a failed save; captions and numeric snapshots remain available |
 | 2026-10-27 | Persist missing-employer balance intent and clear it after answering | Employer-only replies complete the query without creating financial records; the next turn starts cleanly |
 | 2026-10-27 | Exact worker-owned names precede unique honorific aliases in query clarification | Preserve distinctions such as राम versus राम जी; never create or fuzzy-guess an employer while answering a query |
+| 2026-10-27 | Store ordered recording links separately from canonical financial entries | Preserve historical hashes while retaining statement, accepted clarifications and spoken confirmation; secondary links are outside the original integrity chain |
+| 2026-10-27 | Backfill only actual legacy utterance references with matching owner/hash | Historical clarification sources cannot be reconstructed reliably; never guess evidence |
+| 2026-10-27 | Reject retries of recordings superseded by a later upload | Prevent an older failed turn from replacing current confirmation or clarification state; use SQLite insertion order even when timestamps match |

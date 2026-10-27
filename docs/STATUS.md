@@ -17,7 +17,7 @@
 
 ## Verification
 
-- **218 backend tests pass** offline; includes prior parser/API/retention/strict-ledger coverage plus 33 query-clarification cases for honorifics, profile isolation, persisted state cleanup, next turns, replacements, expiry and large totals. See `docs/changes/ledger-validation.md` and `docs/changes/balance-clarification.md`.
+- **238 backend tests pass** offline; includes prior parser/API/retention/strict-ledger coverage, 33 query-clarification cases and 20 multi-recording provenance cases. Upgrade tests preserve historical entry fields and chain hashes. See `docs/changes/ledger-validation.md`, `docs/changes/balance-clarification.md` and `docs/changes/multi-recording-provenance.md`.
 - **2 browser tests pass**, one desktop and one Pixel 5-sized Chromium emulation, covering onboarding, mock add, explicit confirm, ledger, void confirm, export, integrity and delete. No horizontal overflow in the checked phone state. This is not a physical Android/4G test.
 - Production TypeScript/Vite/PWA build passes; main JavaScript is **74.60 KB gzip**, CSS **1.81 KB gzip**.
 - Ruff passes for backend, scripts and evaluation code. `pip check` reports no broken dependencies. Runtime npm audit reports zero vulnerabilities; build-tool dependencies were not included in that runtime-only result.
@@ -32,11 +32,12 @@ Two follow-up tasks completed: amount ranges are rejected before extraction duri
 
 2026-10-27: strict ledger-boundary validation is committed through `7a2e7e5`
 (Package A scope), preserving recording retention. Balance-query clarification
-(Package B scope) is now implemented/tested locally and awaits its task commit.
+(Package B scope) is committed through `5bbad08`. Durable multi-recording
+provenance is implemented/tested locally and awaits its task commit.
 The Docker preview needs a rebuild for these newer source changes. Agent 1's
 follow-up packet predates them; do not overwrite them with older replacements.
 
-1. Complete number grounding and durable multi-recording provenance. Balance-query clarification, failure reset and next-turn handling are implemented; remaining field/intent combinations need broader conversation coverage.
+1. Complete transcript-to-number grounding. Durable multi-recording provenance is implemented with an additive SQLite upgrade; secondary source metadata is outside the original financial integrity chain. Balance-query clarification, failure reset and next-turn handling are implemented; remaining field/intent combinations need broader conversation coverage.
 2. Full employer extraction/fuzzy confirmation and Hinglish normalization; safe support for English number transcripts only after measured samples.
 3. Complete G2 cross-pass comparison (currently configuration is rejected), G3 overpayment/plausibility questions and G6 duplicate guard. Current large-rate warning is included in the normal read-back, not a separate confirmation stage.
 4. Generated TTS cache retention, stronger per-profile/global retry limits and process-lock lifecycle cleanup. Original/converted recording retention is implemented. Use one worker until shared locking exists. Tighten upload limits at the deployment proxy too.
@@ -62,7 +63,7 @@ No live Gnani calls were made in this session. Provider credits remaining: **unk
 
 Normal Windows sandbox process creation is broken with `helper_unknown_error`. Approved shell commands work. This session did not repair Codex or change global machine security settings. Git ownership and Python temp-folder issues were worked around locally; see `windows-development.md`.
 
-The baseline, parser/retention and strict ledger changes are committed on main through `7a2e7e5`.
+The baseline, parser/retention, strict ledger and balance clarification changes are committed on main through `5bbad08`.
 Agent 2's frontend checkout is prepared on `agent2/frontend-experience` in
 `data/worktrees/agent2`; the external agent has not been launched here. Its task
 is the landing page and safe frontend improvements, with backend files read-only.
