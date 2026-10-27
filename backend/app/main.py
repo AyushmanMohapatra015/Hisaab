@@ -1,7 +1,6 @@
 import asyncio
 import hashlib
 import hmac
-import json
 import logging
 import shutil
 from contextlib import asynccontextmanager, suppress
@@ -14,6 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import insert, select, update
+from sqlalchemy import text as sql_text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.media import MediaSigner
@@ -27,6 +27,7 @@ from app.gnani.stt import STT
 from app.gnani.transport import Transport
 from app.gnani.tts import TTS
 from app.ledger.models import utterances
+from app.ledger.provenance import source
 from app.ledger.service import Ledger, now, uid
 from app.nlu import templates_hi as phrases
 from app.nlu.normalize import normalize
@@ -111,9 +112,9 @@ def create_app(settings: Settings | None = None):
             result["audio_unavailable"] = True
         return result
 
-    async def confirmed(identity, batch, yes):
+    async def confirmed(identity, batch, yes, confirmation_source=None):
         _, pending = app.state.ledger.state(identity)
-        app.state.ledger.confirm(identity, batch, yes)
+        app.state.ledger.confirm(identity, batch, yes, confirmation_source=confirmation_source)
         employers = app.state.ledger.employers(identity)
         if not yes:
             text = phrases.REJECTED
@@ -146,18 +147,20 @@ def create_app(settings: Settings | None = None):
         text = normalize(transcript)
         known_employers = [e["name"] for e in ledger.employers(identity)]
         result = parse(transcript, employers=known_employers)
+        sources = [source(utterance_id, sha)]
         if state in {"AWAITING_CONFIRM", "AWAITING_UNDO_CONFIRM"}:
             if text == "गलत":
                 result = ParseResult(intent="CONFIRM_NO")
             if result.intent in {"CONFIRM_YES", "CONFIRM_NO"}:
-                response = await confirmed(identity, pending["batch_id"], result.intent == "CONFIRM_YES")
-                mark(utterance_id, status="PARSED")
-                return response
+                return await confirmed(
+                    identity,
+                    pending["batch_id"],
+                    result.intent == "CONFIRM_YES",
+                    dict(utterance_id=utterance_id, audio_sha256=sha),
+                )
             # A different turn invalidates the old buttons immediately; an ambiguous new turn
             # must never leave an invisible batch that a later yes could accidentally commit.
             ledger.set_state(identity, "IDLE", {})
-            if pending.get("utterance_id"):
-                mark(pending["utterance_id"], status="REJECTED")
         elif state == "AWAITING_CLARIFICATION":
             replacement_query = result.intent == "QUERY_BALANCE" and set(result.flags) <= {
                 "multiple_employers"
@@ -179,8 +182,19 @@ def create_app(settings: Settings | None = None):
                         transcript,
                         employers=known_employers,
                     )
+                    if result.intent == "ADD_ENTRIES":
+                        if not pending.get("sources"):
+                            # A pre-upgrade partial parse has no recoverable source
+                            # context. Ask again rather than invent its provenance.
+                            ledger.set_state(identity, "IDLE", {})
+                            mark(utterance_id, status="REJECTED")
+                            return await reply(
+                                identity, "NEEDS_CLARIFICATION", phrases.AGAIN, utterance_id=utterance_id
+                            )
+                        sources = [*pending["sources"], source(utterance_id, sha, "CLARIFICATION")]
                 except ValueError:
-                    mark(utterance_id, parse_json=result.model_dump_json(), status="PARSED")
+                    status = "REJECTED" if pending["result"]["intent"] == "ADD_ENTRIES" else "PARSED"
+                    mark(utterance_id, parse_json=result.model_dump_json(), status=status)
                     attempts = pending.get("attempts", 0) + 1
                     ledger.set_state(
                         identity,
@@ -233,7 +247,7 @@ def create_app(settings: Settings | None = None):
             return await answer_balance(identity, employers)
         if result.intent == "UNDO_LAST":
             try:
-                batch = ledger.prepare_void(identity)
+                batch = ledger.prepare_void(identity, utterance_id=utterance_id, audio_sha256=sha)
             except ValueError:
                 return await reply(identity, "ANSWERED", phrases.EMPTY)
             _, undo = ledger.state(identity)
@@ -259,7 +273,9 @@ def create_app(settings: Settings | None = None):
         if result.missing:
             field = result.missing[0]
             ledger.set_state(
-                identity, "AWAITING_CLARIFICATION", dict(result=result.model_dump(), field=field)
+                identity,
+                "AWAITING_CLARIFICATION",
+                dict(result=result.model_dump(), field=field, sources=sources),
             )
             return await reply(identity, "NEEDS_CLARIFICATION", phrases.ASK[field], utterance_id=utterance_id)
         # Reject fractional days other than halves and invalid zero values before read-back.
@@ -277,10 +293,16 @@ def create_app(settings: Settings | None = None):
         ):
             warning += phrases.SAFETY
         try:
-            batch = ledger.prepare(identity, result.ops, sha, utterance_id)
+            primary = sources[0]
+            batch = ledger.prepare(
+                identity, result.ops, primary["audio_sha256"], primary["utterance_id"], sources=sources
+            )
         except ValueError:
             return await reply(identity, "NEEDS_CLARIFICATION", phrases.AGAIN, utterance_id=utterance_id)
-        mark(utterance_id, status="AWAITING_CONFIRM")
+        with ledger.transaction() as conn:
+            ledger._mark_sources(
+                conn, identity, [item["utterance_id"] for item in sources], "AWAITING_CONFIRM"
+            )
         return await reply(
             identity,
             "AWAITING_CONFIRM",
@@ -288,6 +310,8 @@ def create_app(settings: Settings | None = None):
             batch_id=batch,
             utterance_id=utterance_id,
             transcript=transcript,
+            primary_utterance_id=primary["utterance_id"],
+            source_utterance_ids=[item["utterance_id"] for item in sources],
             **{"ops_preview": result.ops},
         )
 
@@ -372,20 +396,17 @@ def create_app(settings: Settings | None = None):
                 worker_id=identity,
                 audio_path=str(path),
                 audio_sha256=sha,
+                original_filename=(audio.filename or "clip.webm").replace("\\", "/").rsplit("/", 1)[-1],
                 status="RECEIVED",
                 created_at=now().isoformat(),
             )
-            # Store original filename as metadata, not a filesystem path, for mock fixture lookup/retry.
+            # Filename survives parse_json updates in its own migrated column.
             with app.state.ledger.transaction() as conn:
                 conn.execute(
                     insert(utterances).values(
                         **record,
-                        parse_json=json.dumps(
-                            {"original_filename": Path(audio.filename or "clip.webm").name}
-                        ),
                     )
                 )
-            record["original_filename"] = Path(audio.filename or "clip.webm").name
             return await process(identity, record)
 
     @app.post("/api/utterance/{utterance_id}/retry")
@@ -403,10 +424,19 @@ def create_app(settings: Settings | None = None):
                 )
             if not row or row["status"] != "FAILED":
                 raise HTTPException(404, "failed_utterance_not_found")
+            with app.state.ledger.engine.connect() as conn:
+                newer = conn.scalar(
+                    sql_text(
+                        "SELECT newer.id FROM utterances newer JOIN utterances current "
+                        "ON current.id = :utterance_id AND current.worker_id = :worker "
+                        "WHERE newer.worker_id = :worker AND newer.rowid > current.rowid LIMIT 1"
+                    ),
+                    dict(utterance_id=utterance_id, worker=identity),
+                )
+            if newer:
+                raise HTTPException(409, "retry_superseded")
             record = dict(row)
-            record["original_filename"] = json.loads(row["parse_json"] or "{}").get(
-                "original_filename", "clip.wav"
-            )
+            record["original_filename"] = row["original_filename"] or "clip.wav"
             return await process(identity, record)
 
     @app.post("/api/confirm")
@@ -425,6 +455,16 @@ def create_app(settings: Settings | None = None):
     def ledger_entries(employer_id: str | None = None, identity=Depends(worker)):
         rows = app.state.ledger.entries(identity, employer_id)
         for row in rows:
+            for item in row["sources"]:
+                item["audio_url"] = None
+                with app.state.ledger.engine.connect() as conn:
+                    original_source = conn.scalar(
+                        select(utterances.c.audio_path).where(
+                            utterances.c.id == item["utterance_id"], utterances.c.worker_id == identity
+                        )
+                    )
+                if original_source and Path(original_source).with_suffix(".wav").exists():
+                    item["audio_url"] = app.state.signer.url(Path(original_source).with_suffix(".wav"))
             row["audio_url"] = None
             if row["utterance_id"]:
                 with app.state.ledger.engine.connect() as conn:
@@ -475,7 +515,9 @@ def create_app(settings: Settings | None = None):
     @app.get("/api/export.json")
     def export(identity=Depends(worker)):
         return dict(
-            employers=app.state.ledger.employers(identity), entries=app.state.ledger.entries(identity)
+            employers=app.state.ledger.employers(identity),
+            entries=app.state.ledger.entries(identity),
+            utterances=app.state.ledger.export_utterances(identity),
         )
 
     @app.delete("/api/me", status_code=204)
