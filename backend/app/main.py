@@ -133,11 +133,19 @@ def create_app(settings: Settings | None = None):
             balance_snapshot=employers,
         )
 
+    async def answer_balance(identity, employers):
+        try:
+            text = phrases.balance(employers)
+        except ValueError:
+            text = phrases.TOTALS_ON_SCREEN
+        return await reply(identity, "ANSWERED", text, balance_snapshot=employers)
+
     async def handle(identity, utterance_id, transcript, sha):
         ledger = app.state.ledger
         state, pending = ledger.state(identity)
         text = normalize(transcript)
-        result = parse(transcript, employers=[e["name"] for e in ledger.employers(identity)])
+        known_employers = [e["name"] for e in ledger.employers(identity)]
+        result = parse(transcript, employers=known_employers)
         if state in {"AWAITING_CONFIRM", "AWAITING_UNDO_CONFIRM"}:
             if text == "गलत":
                 result = ParseResult(intent="CONFIRM_NO")
@@ -151,23 +159,49 @@ def create_app(settings: Settings | None = None):
             if pending.get("utterance_id"):
                 mark(pending["utterance_id"], status="REJECTED")
         elif state == "AWAITING_CLARIFICATION":
-            try:
-                result = fill_field(
-                    ParseResult.model_validate(pending["result"]), pending["field"], transcript
+            replacement_query = result.intent == "QUERY_BALANCE" and set(result.flags) <= {
+                "multiple_employers"
+            }
+            replacement = replacement_query or (
+                not result.flags
+                and (
+                    result.intent in {"QUERY_ALL", "UNDO_LAST"}
+                    or (result.intent == "ADD_ENTRIES" and not result.missing)
                 )
-            except ValueError:
-                attempts = pending.get("attempts", 0) + 1
-                ledger.set_state(
-                    identity, "IDLE" if attempts >= 2 else state, {**pending, "attempts": attempts}
-                )
-                return await reply(
-                    identity,
-                    "NEEDS_CLARIFICATION",
-                    phrases.AGAIN if attempts >= 2 else phrases.ASK[pending["field"]],
-                    utterance_id=utterance_id,
-                )
+            )
+            if replacement:
+                ledger.set_state(identity, "IDLE", {})
+            else:
+                try:
+                    result = fill_field(
+                        ParseResult.model_validate(pending["result"]),
+                        pending["field"],
+                        transcript,
+                        employers=known_employers,
+                    )
+                except ValueError:
+                    mark(utterance_id, parse_json=result.model_dump_json(), status="PARSED")
+                    attempts = pending.get("attempts", 0) + 1
+                    ledger.set_state(
+                        identity,
+                        "IDLE" if attempts >= 2 else state,
+                        {} if attempts >= 2 else {**pending, "attempts": attempts},
+                    )
+                    prompt = (
+                        phrases.ASK_BALANCE_EMPLOYER
+                        if pending["result"]["intent"] == "QUERY_BALANCE"
+                        else phrases.ASK[pending["field"]]
+                    )
+                    return await reply(
+                        identity,
+                        "NEEDS_CLARIFICATION",
+                        phrases.AGAIN if attempts >= 2 else prompt,
+                        utterance_id=utterance_id,
+                    )
         mark(utterance_id, parse_json=result.model_dump_json(), status="PARSED")
-        if result.flags:
+        if result.flags and not (
+            result.intent == "QUERY_BALANCE" and set(result.flags) <= {"multiple_employers"}
+        ):
             return await reply(
                 identity,
                 "NEEDS_CLARIFICATION",
@@ -176,11 +210,27 @@ def create_app(settings: Settings | None = None):
             )
         if result.intent in {"QUERY_ALL", "QUERY_BALANCE"}:
             employers = ledger.employers(identity)
+            if not employers:
+                ledger.set_state(identity, "IDLE", {})
+                return await answer_balance(identity, [])
             if result.intent == "QUERY_BALANCE":
-                if not result.query:
-                    return await reply(identity, "NEEDS_CLARIFICATION", phrases.ASK["employer"])
+                if not result.query or result.flags:
+                    result.query = None
+                    result.missing = ["employer"]
+                    ledger.set_state(
+                        identity,
+                        "AWAITING_CLARIFICATION",
+                        dict(result=result.model_dump(), field="employer", attempts=0),
+                    )
+                    return await reply(
+                        identity,
+                        "NEEDS_CLARIFICATION",
+                        phrases.ASK_BALANCE_EMPLOYER,
+                        utterance_id=utterance_id,
+                    )
                 employers = [e for e in employers if normalize(e["name"]) == normalize(result.query)]
-            return await reply(identity, "ANSWERED", phrases.balance(employers), balance_snapshot=employers)
+            ledger.set_state(identity, "IDLE", {})
+            return await answer_balance(identity, employers)
         if result.intent == "UNDO_LAST":
             try:
                 batch = ledger.prepare_void(identity)
@@ -392,7 +442,7 @@ def create_app(settings: Settings | None = None):
         employers = app.state.ledger.employers(identity)
         if employer_id:
             employers = [e for e in employers if e["id"] == employer_id]
-        return await reply(identity, "ANSWERED", phrases.balance(employers), balance_snapshot=employers)
+        return await answer_balance(identity, employers)
 
     @app.post("/api/entries/{entry_id}/void")
     async def void(entry_id: str, identity=Depends(worker)):

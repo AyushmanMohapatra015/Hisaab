@@ -163,14 +163,51 @@ def missing_fields(ops):
     return missing
 
 
-def fill_field(result: ParseResult, field: str, answer: str) -> ParseResult:
+def query_employer_name(answer: str, employers) -> str:
+    """Resolve only a complete worker-owned name; never infer a new employer."""
+    text = normalize(answer).strip(" \t\n,।?!.\"'")
+    names = [(name, normalize(name)) for name in employers]
+    candidates = [text]
+    without_suffix = re.sub(r"\s+(?:के यहाँ|के यहां|की साइट|के साथ|से|का|की|के)$", "", text)
+    if without_suffix != text:
+        candidates.append(without_suffix)
+    # Exact names take priority over the optional honorific spelling.
+    for candidate in candidates:
+        matches = [name for name, norm in names if norm == candidate]
+        if matches:
+            if len(matches) == 1:
+                return matches[0]
+            raise ValueError("ambiguous_employer")
+    matches = [
+        name
+        for name, norm in names
+        if any(re.sub(r"\s+जी$", "", norm) == re.sub(r"\s+जी$", "", candidate) for candidate in candidates)
+    ]
+    if len(matches) != 1:
+        raise ValueError("unknown_or_ambiguous_employer")
+    return matches[0]
+
+
+def fill_field(result: ParseResult, field: str, answer: str, employers=()) -> ParseResult:
     if negated(normalize(answer)):
         raise ValueError("negated_clarification")
     result = result.model_copy(deep=True)
+    if result.intent == "QUERY_BALANCE":
+        if field != "employer":
+            raise ValueError("invalid_query_field")
+        result.query = query_employer_name(answer, employers)
+        result.missing = []
+        result.flags = [flag for flag in result.flags if flag != "multiple_employers"]
+        return result
     if field == "employer":
         text = normalize(answer)
         # Accept a short name only; a new full sentence must not mutate the pending intent.
-        if not 1 <= len(text.split()) <= 3 or re.search(r"\d", text):
+        if (
+            not 1 <= len(text.split()) <= 3
+            or re.search(r"\d", text)
+            or any(word in NUMBER_TOKENS for word in text.split())
+            or parse(answer).intent != "UNKNOWN"
+        ):
             raise ValueError("invalid_employer")
         for op in result.ops:
             op["employer"] = text

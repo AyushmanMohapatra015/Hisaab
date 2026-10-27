@@ -19,3 +19,5 @@
 | 2026-10-27 | Strict immutable operations validated at prepare and again inside confirm | Prevent numeric coercion and invalid stored payloads reaching the ledger; retain existing canonical/hash fields |
 | 2026-10-27 | Validate work dates against the IST date at each boundary | Backfill is about the entry date, not duration; a proposal can age out across midnight and remains dismissible |
 | 2026-10-27 | Retain COMMITTED status when post-save speech rendering/cache fails | A successful write must not be reported as a failed save; captions and numeric snapshots remain available |
+| 2026-10-27 | Persist missing-employer balance intent and clear it after answering | Employer-only replies complete the query without creating financial records; the next turn starts cleanly |
+| 2026-10-27 | Exact worker-owned names precede unique honorific aliases in query clarification | Preserve distinctions such as राम versus राम जी; never create or fuzzy-guess an employer while answering a query |

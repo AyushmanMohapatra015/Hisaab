@@ -17,7 +17,7 @@
 
 ## Verification
 
-- **185 backend tests pass** offline; includes the prior parser/API/retention coverage plus strict operation validation at prepare/confirm, malformed stored payloads, source ownership, IST date boundaries, exact half-day serialization, authoritative undo and truthful post-commit speech failure handling. See `docs/changes/ledger-validation.md`.
+- **218 backend tests pass** offline; includes prior parser/API/retention/strict-ledger coverage plus 33 query-clarification cases for honorifics, profile isolation, persisted state cleanup, next turns, replacements, expiry and large totals. See `docs/changes/ledger-validation.md` and `docs/changes/balance-clarification.md`.
 - **2 browser tests pass**, one desktop and one Pixel 5-sized Chromium emulation, covering onboarding, mock add, explicit confirm, ledger, void confirm, export, integrity and delete. No horizontal overflow in the checked phone state. This is not a physical Android/4G test.
 - Production TypeScript/Vite/PWA build passes; main JavaScript is **74.60 KB gzip**, CSS **1.81 KB gzip**.
 - Ruff passes for backend, scripts and evaluation code. `pip check` reports no broken dependencies. Runtime npm audit reports zero vulnerabilities; build-tool dependencies were not included in that runtime-only result.
@@ -30,12 +30,13 @@
 
 Two follow-up tasks completed: amount ranges are rejected before extraction during clarification, and negated statements cannot propose positive entries; original/converted recordings now expire on startup/hourly sweeps under `AUDIO_RETENTION_DAYS`. Details and remaining limitations: `docs/changes/parser-safety.md` and `docs/changes/audio-retention.md`. The external Agent1 upload is an older snapshot; reconcile its advice against current code.
 
-2026-10-27: strict ledger-boundary validation is now implemented and tested locally
-(Package A scope), preserving recording retention. It is not yet committed by the
-coordinator or loaded into the existing Docker preview. Agent 1's follow-up packet
-also predates this change; do not overwrite it with a returned broad replacement.
+2026-10-27: strict ledger-boundary validation is committed through `7a2e7e5`
+(Package A scope), preserving recording retention. Balance-query clarification
+(Package B scope) is now implemented/tested locally and awaits its task commit.
+The Docker preview needs a rebuild for these newer source changes. Agent 1's
+follow-up packet predates them; do not overwrite them with older replacements.
 
-1. Complete number grounding at the complete-parse boundary, pending-state provenance/clarification handling and conversation tests, especially ambiguous balance questions and repeated clarification failures.
+1. Complete number grounding and durable multi-recording provenance. Balance-query clarification, failure reset and next-turn handling are implemented; remaining field/intent combinations need broader conversation coverage.
 2. Full employer extraction/fuzzy confirmation and Hinglish normalization; safe support for English number transcripts only after measured samples.
 3. Complete G2 cross-pass comparison (currently configuration is rejected), G3 overpayment/plausibility questions and G6 duplicate guard. Current large-rate warning is included in the normal read-back, not a separate confirmation stage.
 4. Generated TTS cache retention, stronger per-profile/global retry limits and process-lock lifecycle cleanup. Original/converted recording retention is implemented. Use one worker until shared locking exists. Tighten upload limits at the deployment proxy too.
@@ -61,7 +62,7 @@ No live Gnani calls were made in this session. Provider credits remaining: **unk
 
 Normal Windows sandbox process creation is broken with `helper_unknown_error`. Approved shell commands work. This session did not repair Codex or change global machine security settings. Git ownership and Python temp-folder issues were worked around locally; see `windows-development.md`.
 
-The baseline and parser/retention changes are now committed on main through `f041dde`.
+The baseline, parser/retention and strict ledger changes are committed on main through `7a2e7e5`.
 Agent 2's frontend checkout is prepared on `agent2/frontend-experience` in
 `data/worktrees/agent2`; the external agent has not been launched here. Its task
 is the landing page and safe frontend improvements, with backend files read-only.
