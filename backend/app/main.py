@@ -1,9 +1,11 @@
 import asyncio
 import hashlib
 import hmac
+import json
 import logging
 import shutil
 from contextlib import asynccontextmanager, suppress
+from datetime import timedelta
 from pathlib import Path
 
 import httpx
@@ -12,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import insert, select, update
+from sqlalchemy import func, insert, select, update
 from sqlalchemy import text as sql_text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -28,7 +30,7 @@ from app.gnani.errors import SpeechError
 from app.gnani.stt import STT
 from app.gnani.transport import Transport
 from app.gnani.tts import TTS
-from app.ledger.models import utterances, workers
+from app.ledger.models import audit, utterances, workers
 from app.ledger.provenance import source
 from app.ledger.service import Ledger, now, uid
 from app.nlu import templates_hi as phrases
@@ -372,6 +374,21 @@ def create_app(settings: Settings | None = None):
             source_utterance_ids=[item["utterance_id"] for item in sources],
         )
 
+    def daily_retries(conn, identity, instant):
+        start = instant.replace(hour=0, minute=0, second=0, microsecond=0)
+        end = start + timedelta(days=1)
+        used = conn.scalar(
+            select(func.count())
+            .select_from(audit)
+            .where(
+                audit.c.worker_id == identity,
+                audit.c.event == "RETRY_RESERVED",
+                audit.c.created_at >= start.isoformat(),
+                audit.c.created_at < end.isoformat(),
+            )
+        )
+        return used, end
+
     async def process(identity, record):
         if not record["audio_path"] or not Path(record["audio_path"]).is_file():
             return await reply(
@@ -398,13 +415,16 @@ def create_app(settings: Settings | None = None):
             )
         except (SpeechError, AudioError) as exc:
             mark(record["id"], status="FAILED")
+            with app.state.ledger.engine.connect() as conn:
+                used, _ = daily_retries(conn, identity, now())
             return await reply(
                 identity,
                 "ERROR",
                 phrases.FAILED,
                 utterance_id=record["id"],
                 retry_allowed=isinstance(exc, SpeechError)
-                and record.get("retry_count", 0) < cfg.utterance_retry_limit,
+                and record.get("retry_count", 0) < cfg.utterance_retry_limit
+                and used < cfg.profile_daily_retry_limit,
                 error_code=str(exc),
             )
 
@@ -501,6 +521,14 @@ def create_app(settings: Settings | None = None):
                 # Reserve before awaiting speech. Failures and interrupted attempts
                 # still consume this recording's persisted application retry quota.
                 with app.state.ledger.transaction() as conn:
+                    instant = now()
+                    used, reset = daily_retries(conn, identity, instant)
+                    if used >= cfg.profile_daily_retry_limit:
+                        raise HTTPException(
+                            429,
+                            "daily_retry_limit",
+                            headers={"Retry-After": str(max(1, int((reset - instant).total_seconds())))},
+                        )
                     count = conn.scalar(
                         update(utterances)
                         .where(
@@ -514,6 +542,14 @@ def create_app(settings: Settings | None = None):
                     )
                     if count is None:
                         raise HTTPException(429, "recording_retry_limit")
+                    conn.execute(
+                        insert(audit).values(
+                            worker_id=identity,
+                            event="RETRY_RESERVED",
+                            detail_json=json.dumps({"utterance_id": utterance_id}),
+                            created_at=instant.isoformat(),
+                        )
+                    )
                 record["retry_count"] = count
             return await process(identity, record)
 

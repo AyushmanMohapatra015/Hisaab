@@ -71,3 +71,68 @@ def test_retry_count_upgrade_preserves_existing_recording(tmp_path):
     assert row["audio_sha256"] == "original-hash"
     assert reopened.integrity(worker)["status"] == "OK"
     reopened.engine.dispose()
+
+
+def test_daily_retry_quota_spans_recordings_and_resets_at_ist_midnight(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from app import main
+    from app.ledger import service
+
+    clock = [datetime(2026, 10, 28, 23, 59, tzinfo=ZoneInfo("Asia/Kolkata"))]
+    monkeypatch.setattr(main, "now", lambda: clock[0])
+    monkeypatch.setattr(service, "now", lambda: clock[0])
+    cfg = Settings(
+        _env_file=None,
+        data_dir=tmp_path,
+        db_url=f"sqlite:///{tmp_path / 'daily.db'}",
+        profile_daily_retry_limit=1,
+    )
+    with TestClient(create_app(cfg)) as client:
+        client.app.state.stt.transcribe = AsyncMock(side_effect=SpeechError("provider_error", 503))
+        profile = client.post("/api/profile", json={}).json()
+        headers = {"Authorization": "Bearer " + profile["token"]}
+
+        def failed_upload(auth):
+            return client.post(
+                "/api/utterance", headers=auth, files={"audio": ("sample.wav", wav_bytes(), "audio/wav")}
+            ).json()
+
+        first = failed_upload(headers)
+        retry = client.post(f"/api/utterance/{first['utterance_id']}/retry", headers=headers)
+        assert retry.status_code == 200
+        assert retry.json()["retry_allowed"] is False
+        second = failed_upload(headers)
+        assert second["retry_allowed"] is False
+        path = f"/api/utterance/{second['utterance_id']}/retry"
+        before = client.app.state.stt.transcribe.await_count
+        blocked = client.post(path, headers=headers)
+        assert blocked.status_code == 429 and blocked.json()["detail"] == "daily_retry_limit"
+        assert int(blocked.headers["Retry-After"]) == 60
+        assert client.app.state.stt.transcribe.await_count == before
+        other = client.post("/api/profile", json={}).json()
+        other_headers = {"Authorization": "Bearer " + other["token"]}
+        own = failed_upload(other_headers)
+        assert (
+            client.post(f"/api/utterance/{own['utterance_id']}/retry", headers=other_headers).status_code
+            == 200
+        )
+    with TestClient(create_app(cfg)) as restarted:
+        restarted.app.state.stt.transcribe = AsyncMock(side_effect=SpeechError("provider_error", 503))
+        assert restarted.post(path, headers=headers).status_code == 429
+        clock[0] += timedelta(minutes=1)
+        assert restarted.post(path, headers=headers).status_code == 200
+        assert restarted.app.state.stt.transcribe.await_count == 1
+        assert restarted.delete("/api/me", headers=headers).status_code == 204
+        from sqlalchemy import func, select
+
+        from app.ledger.models import audit
+
+        with restarted.app.state.ledger.engine.connect() as conn:
+            assert (
+                conn.scalar(
+                    select(func.count()).select_from(audit).where(audit.c.worker_id == profile["worker_id"])
+                )
+                == 0
+            )

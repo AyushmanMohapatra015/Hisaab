@@ -2,6 +2,8 @@
 
 | Date | Decision | Reason |
 |---|---|---|
+| 2026-10-28 | Reserve profile-wide daily application retries in existing audit metadata, default 20 per IST day | Bound retries across recordings and restarts atomically with the per-recording counter; full-profile purge removes reservation records |
+| 2026-10-28 | Request a corrected complete Part 2 package before integration | Review found incomplete acknowledgement-source binding, Settings coercion, mixed-employer policy and missing adversarial tests; preserve current retry limits |
 | 2026-10-28 | Persist and reserve per-recording application retries before speech, default two | Bound repeated failed recordings across restarts; retain separate transport retries and global HTTP-attempt cap |
 | 2026-10-26 | Keep the supplied React/Vite/FastAPI/SQLite architecture | Matches P0, preserves a single-container deployment |
 | 2026-10-26 | Offline mock defaults and zero live-attempt cap | Credentials and credit units have not been verified |

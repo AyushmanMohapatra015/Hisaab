@@ -18,8 +18,9 @@ Do not change global Git trust settings or machine security policy to facilitate
 
 Workflow preference (2026-10-28): external web Agent 1 receives substantial,
 sequential implementation packets. This workspace primarily reviews, corrects,
-integrates and verifies its responses. Focus on one integration stream at a time;
-do not launch additional internal subagents without a new explicit request.
+integrates and verifies its responses. The user permits at most one additional
+internal subagent alongside the coordinator, for at most two concurrent tasks.
+Use it only when useful; do not fan out beyond that limit.
 The Part 1 NLU/ledger/regression agents produced saved, verified changes; the
 final independent-review attempt hit a usage limit without completing a review.
 
@@ -42,6 +43,13 @@ checks. Its assignment remains in `AGENT2_PACKET.md`; reserved external-agent
 ports are 5174/8110/8111, while coordinator ports stay 5173/8000/8001.
 
 ## Shared-file rule
+
+Next major external assignment after financial-safety Part 2: statements Part A
+(`AGENT1_STATEMENTS_PART_A.md`: snapshot, Hindi renderer and private delivery),
+then Part B (`AGENT1_STATEMENTS_PART_B.md`: worker download/share and release
+checks). `scripts/prepare_agent1_statements.py` creates one-file previews under
+ignored `Agent1/Statements`. Refresh from accepted source at each handoff;
+the preview is not permission to assume financial safety or PDF code exists.
 
 External web Agent 1 Round 2 is split into `AGENT1_ROUND2_PART1.md` (employer
 resolution/identity conversation) and `AGENT1_ROUND2_PART2.md` (staged G3/G6).

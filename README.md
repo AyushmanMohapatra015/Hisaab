@@ -69,6 +69,8 @@ This makes two STT passes (verbatim and ITN) and one TTS request, each with at m
 
 Failed recordings allow at most two application retries by default, persisted across restarts. Set `UTTERANCE_RETRY_LIMIT` to 0–10 to change this. This is separate from provider transport retries and the global HTTP-attempt budget. See [retry limits](docs/changes/retry-limits.md).
 
+`PROFILE_DAILY_RETRY_LIMIT` also caps retries across recordings for one profile per IST day (default 20; zero disables retries). Exhausted requests return 429 before speech processing; the allowance resets at midnight and persists across server restarts.
+
 The backend uses SQLite WAL, integer rupees, Asia/Kolkata dates, hashed bearer tokens, five-minute pending batches and five-minute signed media URLs. Employers and entries appear only after confirmation. A rejected, expired, replayed or cross-profile batch cannot write entries. A different utterance invalidates previous confirmation buttons. Work and payment from one turn commit together. Append-only rows are changed only by an explicit full-profile purge.
 
 The per-worker hash chain can reveal modifications to existing rows. A server holding the chain can rewrite it or remove its tail, so it is a supporting personal record, not independent legal proof. Exports include ledger metadata, not bearer tokens. Nothing is shared with an employer automatically. All examples and demo seed names are synthetic.
