@@ -4,6 +4,12 @@ from decimal import Decimal
 
 from pydantic import BaseModel, Field
 
+from .employers import (
+    clean_employer_phrase,
+    extract_employer_mentions,
+    is_valid_employer_phrase,
+    resolve_employer,
+)
 from .normalize import normalize
 from .numbers_hi import NUMBER_TOKENS, parse_number
 
@@ -14,6 +20,7 @@ class ParseResult(BaseModel):
     query: str | None = None
     missing: list[str] = Field(default_factory=list)
     flags: list[str] = Field(default_factory=list)
+    spoken_employer: str | None = None
     source: str = "rules"
 
 
@@ -51,15 +58,13 @@ def numbers_in(text):
 
 
 def _employer(text, known):
-    found = [name for name in known if normalize(name) in text]
-    pattern = r"([\u0900-\u097fA-Za-z]+(?:\s+जी)?)\s+(?:के यहाँ|के यहां|की साइट|ठेकेदार|के साथ|से)"
-    found += [m.group(1) for m in re.finditer(pattern, text)]
-    found = list(dict.fromkeys(found))
-    # A known spelling takes precedence over the same normalized extracted name.
-    unique = {normalize(name): name for name in found}
-    if len(unique) > 1:
-        return None, ["multiple_employers"]
-    return next(iter(unique.values()), known[0] if len(known) == 1 else None), []
+    names = [item["name"] if isinstance(item, dict) else str(item) for item in known]
+    mentions = extract_employer_mentions(text, names)
+    if len(mentions) > 1:
+        return None, None, ["multiple_employers"]
+    spoken = mentions[0] if mentions else None
+    decision = resolve_employer(spoken, known)
+    return decision.employer_name, spoken, []
 
 
 def parse(transcript: str, employers=(), today: date | None = None) -> ParseResult:
@@ -77,10 +82,16 @@ def parse(transcript: str, employers=(), today: date | None = None) -> ParseResu
         return ParseResult()
     if any(cue in text for cue in ("सबका हिसाब", "सभी का हिसाब")):
         return ParseResult(intent="QUERY_ALL")
-    employer, flags = _employer(text, employers)
+    employer, spoken_employer, flags = _employer(text, employers)
     if any(cue in text for cue in ("कितना बाकी", "कितना देना", "बाकी कितना", "हिसाब बताओ")):
+        decision = resolve_employer(spoken_employer, employers, intent="QUERY_BALANCE")
+        employer = decision.employer_name if not flags and decision.status == "exact" else None
         return ParseResult(
-            intent="QUERY_BALANCE", query=employer, missing=[] if employer else ["employer"], flags=flags
+            intent="QUERY_BALANCE",
+            query=employer,
+            missing=[] if employer else ["employer"],
+            flags=flags,
+            spoken_employer=spoken_employer,
         )
     if any(cue in text for cue in ("घंटे", "घंटा", "hours")):
         return ParseResult(flags=["hours_unsupported"])
@@ -93,7 +104,7 @@ def parse(transcript: str, employers=(), today: date | None = None) -> ParseResu
         # Conservative until clause-level negation is supported: ask again rather
         # than saving a receipt or work statement whose meaning was reversed.
         return ParseResult(flags=["negated_statement"])
-    result = ParseResult(intent="ADD_ENTRIES", flags=flags)
+    result = ParseResult(intent="ADD_ENTRIES", flags=flags, spoken_employer=spoken_employer)
     if re.search(r"(?:[\d\u0900-\u097f]+)[-–—](?:[\d\u0900-\u097f]+)", text):
         result.flags.append("ambiguous_number")
     if "कल करूँ" in text or "कल करू" in text or "कल काम करू" in text or "कल जाएगा" in text:
@@ -175,27 +186,10 @@ def missing_fields(ops):
 
 def query_employer_name(answer: str, employers) -> str:
     """Resolve only a complete worker-owned name; never infer a new employer."""
-    text = normalize(answer).strip(" \t\n,।?!.\"'")
-    names = [(name, normalize(name)) for name in employers]
-    candidates = [text]
-    without_suffix = re.sub(r"\s+(?:के यहाँ|के यहां|की साइट|के साथ|से|का|की|के)$", "", text)
-    if without_suffix != text:
-        candidates.append(without_suffix)
-    # Exact names take priority over the optional honorific spelling.
-    for candidate in candidates:
-        matches = [name for name, norm in names if norm == candidate]
-        if matches:
-            if len(matches) == 1:
-                return matches[0]
-            raise ValueError("ambiguous_employer")
-    matches = [
-        name
-        for name, norm in names
-        if any(re.sub(r"\s+जी$", "", norm) == re.sub(r"\s+जी$", "", candidate) for candidate in candidates)
-    ]
-    if len(matches) != 1:
+    decision = resolve_employer(clean_employer_phrase(answer), employers, intent="QUERY_BALANCE")
+    if decision.status != "exact" or not decision.employer_name:
         raise ValueError("unknown_or_ambiguous_employer")
-    return matches[0]
+    return decision.employer_name
 
 
 def fill_field(result: ParseResult, field: str, answer: str, employers=()) -> ParseResult:
@@ -210,17 +204,16 @@ def fill_field(result: ParseResult, field: str, answer: str, employers=()) -> Pa
         result.flags = [flag for flag in result.flags if flag != "multiple_employers"]
         return result
     if field == "employer":
-        text = normalize(answer)
+        text = clean_employer_phrase(answer)
         # Accept a short name only; a new full sentence must not mutate the pending intent.
-        if (
-            not 1 <= len(text.split()) <= 3
-            or re.search(r"\d", text)
-            or any(word in NUMBER_TOKENS for word in text.split())
-            or parse(answer).intent != "UNKNOWN"
-        ):
+        if not is_valid_employer_phrase(text) or parse(answer).intent != "UNKNOWN":
             raise ValueError("invalid_employer")
+        decision = resolve_employer(text, employers)
+        if decision.status == "ambiguous":
+            raise ValueError("ambiguous_employer")
+        result.spoken_employer = text
         for op in result.ops:
-            op["employer"] = text
+            op["employer"] = decision.employer_name
     else:
         values = numbers_in(normalize(answer))
         if len(values) != 1:

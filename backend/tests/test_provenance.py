@@ -77,6 +77,20 @@ def records(client, worker):
         }
 
 
+def acknowledge_identity(client, headers, proposal):
+    assert proposal["confirmation_stage"] == "IDENTITY"
+    response = client.post(
+        "/api/confirm", headers=headers, json={"batch_id": proposal["batch_id"], "answer": "yes"}
+    )
+    assert response.status_code == 200, response.text
+    final = response.json()
+    assert final["confirmation_stage"] == "FINAL"
+    assert final["batch_id"] != proposal["batch_id"]
+    assert client.get("/api/ledger", headers=headers).json() == []
+    assert client.get("/api/employers", headers=headers).json() == []
+    return final
+
+
 @pytest.mark.parametrize("same_audio", [True, False])
 def test_two_uploads_remain_distinct_ordered_sources_after_confirmation(client, same_audio):
     worker, headers = profile(client)
@@ -87,6 +101,7 @@ def test_two_uploads_remain_distinct_ordered_sources_after_confirmation(client, 
     assert answer["primary_utterance_id"] == first
     assert answer["source_utterance_ids"] == [first, second]
     assert client.get("/api/ledger", headers=headers).json() == []
+    answer = acknowledge_identity(client, headers, answer)
     response = client.post(
         "/api/confirm", headers=headers, json={"batch_id": answer["batch_id"], "answer": "yes"}
     )
@@ -112,6 +127,7 @@ def test_multiple_field_clarifications_and_voice_yes_are_all_preserved(client):
     ids = [response["utterance_id"] for response in responses]
     assert len(set(ids)) == 4
     assert responses[-1]["state"] == "AWAITING_CONFIRM", responses
+    acknowledge_identity(client, headers, responses[-1])
     result = say(client, headers, "yes", 5)
     assert result["state"] == "COMMITTED"
     rows = records(client, worker)
@@ -132,7 +148,8 @@ def test_invalid_clarification_is_not_contributing_evidence(client):
     first = say(client, headers, "work")
     bad = say(client, headers, "bad")
     answer = say(client, headers, "rate")
-    client.post("/api/confirm", headers=headers, json={"batch_id": answer["batch_id"], "answer": "yes"})
+    final = acknowledge_identity(client, headers, answer)
+    client.post("/api/confirm", headers=headers, json={"batch_id": final["batch_id"], "answer": "yes"})
     rows = records(client, worker)
     assert rows[bad["utterance_id"]]["status"] == "REJECTED"
     entry = client.get("/api/ledger", headers=headers).json()[0]
@@ -185,7 +202,8 @@ def test_retention_preserves_exported_evidence_and_purge_removes_links(client):
 
     worker, headers = profile(client)
     first, answer = say(client, headers, "work"), say(client, headers, "rate")
-    client.post("/api/confirm", headers=headers, json={"batch_id": answer["batch_id"], "answer": "yes"})
+    final = acknowledge_identity(client, headers, answer)
+    client.post("/api/confirm", headers=headers, json={"batch_id": final["batch_id"], "answer": "yes"})
     ledger = client.app.state.ledger
     head = ledger.integrity(worker)["head"]
     with ledger.transaction() as conn:
@@ -243,6 +261,7 @@ def test_voice_undo_and_confirmation_keep_their_own_recording_statuses(client):
     worker, headers = profile(client)
     say(client, headers, "work")
     answer = say(client, headers, "rate")
+    answer = acknowledge_identity(client, headers, answer)
     client.post("/api/confirm", headers=headers, json={"batch_id": answer["batch_id"], "answer": "yes"})
     undo = say(client, headers, "undo", 6)
     assert undo["state"] == "AWAITING_CONFIRM"
@@ -308,6 +327,10 @@ def test_bad_secondary_source_rolls_back_whole_batch(tmp_path, bad_source):
         "primary",
         sources=sources,
     )
+    assert ledger.state(worker)[1]["stage"] == "IDENTITY"
+    ledger.confirm(worker, batch, True)
+    assert ledger.entries(worker) == [] and ledger.employers(worker) == []
+    batch = ledger.state(worker)[1]["batch_id"]
     _, payload = ledger.state(worker)
     if bad_source == "foreign":
         payload["sources"][1]["utterance_id"] = "foreign"

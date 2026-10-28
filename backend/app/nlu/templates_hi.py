@@ -24,6 +24,14 @@ DUPLICATE = "यह पहले ही लिखा है। फिर से 
 UNDO_ASK = "यह एंट्री हटाऊँ? "
 
 
+def employer_question(status, employer):
+    if status == "new_name_question":
+        return f"नया मालिक {employer} जोड़ूँ?"
+    if status == "candidate_question":
+        return f"{employer} ही?"
+    raise ValueError("invalid_identity_question")
+
+
 def preview(ops):
     phrases = []
     for op in ops:

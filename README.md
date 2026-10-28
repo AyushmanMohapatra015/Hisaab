@@ -4,6 +4,8 @@
 
 This is an initial working implementation of the [build brief](<Hisaab Build Plan and Agent Brief.md>), not a completed challenge submission. See [implementation status](docs/STATUS.md) for remaining work and human tasks.
 
+New or uncertain employer names require their own acknowledgement before the full entry read-back and a separate final save confirmation. Existing resolved employers go directly to the read-back. See [employer resolution and consent](docs/changes/employer-resolution.md).
+
 ## Run on Windows
 
 From this repository's root (Python 3.11+ and Node 20.19+/22.12+):

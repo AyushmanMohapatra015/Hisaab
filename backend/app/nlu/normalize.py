@@ -1,6 +1,9 @@
 import re
 import unicodedata
 
+_TOKEN_LEFT = r"(?<![\w\u0900-\u097f])"
+_TOKEN_RIGHT = r"(?![\w\u0900-\u097f])"
+
 
 def normalize(text: str) -> str:
     text = unicodedata.normalize("NFC", text).lower()
@@ -19,7 +22,19 @@ def normalize(text: str) -> str:
         "site": "साइट",
         "advance": "एडवांस",
         "payment": "पेमेंट",
+        "rate": "रेट",
+        "dihadi": "दिहाडी",
+        "majduri": "मजदूरी",
+        "rupaye": "रुपये",
+        "rupees": "रुपये",
+        "thekedar": "ठेकेदार",
+        "hisaab": "हिसाब",
+        "hisab": "हिसाब",
+        "baaki": "बाकी",
+        "baki": "बाकी",
+        "cancel": "कैंसिल",
+        "ji": "जी",
     }
     for source, target in replacements.items():
-        text = re.sub(rf"(?<!\w){re.escape(source)}(?!\w)", target, text)
+        text = re.sub(rf"{_TOKEN_LEFT}{re.escape(source)}{_TOKEN_RIGHT}", target, text)
     return re.sub(r"\s+", " ", text).strip()

@@ -9,8 +9,10 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import create_engine, delete, event, insert, literal_column, select, update
 
+from app.nlu.employers import resolve_employer
 from app.nlu.grounding import source_time, validate_grounded_operations
 from app.nlu.normalize import normalize
+from app.nlu.parse import fill_field, parse
 
 from .hashchain import entry_hash
 from .migrations import migrate_schema
@@ -143,18 +145,32 @@ class Ledger:
             self._validate_source(conn, worker, utterance_id, audio_sha256)
             for item in sources:
                 self._validate_source(conn, worker, item["utterance_id"], item["audio_sha256"])
-            self._validate_grounding(conn, worker, [op.pending_dict() for op in validated], sources)
+            pending_ops = [op.pending_dict() for op in validated]
+            decision = self._validate_grounding(conn, worker, pending_ops, sources)
+            if any(item["role"] == "IDENTITY_CONFIRMATION" for item in sources):
+                raise ValueError("unexpected_identity_source")
+            identity = self._identity_details(decision) if decision is not None else None
+            if identity:
+                for op in pending_ops:
+                    op["employer"] = identity["employer_name"]
+            stage = (
+                "IDENTITY"
+                if identity and identity["status"] in {"candidate_question", "new_name_question"}
+                else "FINAL"
+            )
             self._state(
                 conn,
                 worker,
                 "AWAITING_CONFIRM",
                 dict(
                     batch_id=batch,
-                    ops=[op.pending_dict() for op in validated],
+                    stage=stage,
+                    ops=pending_ops,
                     audio_sha256=audio_sha256,
                     utterance_id=utterance_id,
                     sources=sources,
                     input_mode="speech" if sources else "internal",
+                    identity_decision=identity,
                 ),
             )
         return batch
@@ -163,8 +179,9 @@ class Ledger:
         if not sources:
             # Internal seeds/tests can construct strictly validated ledger rows.
             # There is no public endpoint accepting arbitrary operation JSON.
-            return
+            return None
         recordings = []
+        all_recordings = []
         for item in sources:
             row = (
                 conn.execute(
@@ -177,18 +194,110 @@ class Ledger:
                 .mappings()
                 .first()
             )
-            if row is None or (recordings and row["source_order"] <= recordings[-1]["source_order"]):
+            if row is None or (all_recordings and row["source_order"] <= all_recordings[-1]["source_order"]):
                 raise ValueError("invalid_speech_sources")
-            recordings.append(row)
+            all_recordings.append(row)
+            if item["role"] in {"STATEMENT", "CLARIFICATION"}:
+                recordings.append(row)
+            elif item["role"] == "IDENTITY_CONFIRMATION":
+                if parse(row["stt_verbatim"] or "").intent != "CONFIRM_YES":
+                    raise ValueError("invalid_identity_confirmation")
+            else:
+                raise ValueError("invalid_speech_sources")
+        if not recordings:
+            raise ValueError("invalid_speech_sources")
         anchor = source_time(recordings[0]["created_at"])
-        known = [
-            row["name"]
+        known_rows = [
+            dict(id=row["id"], name=row["name"])
             for row in conn.execute(
-                select(employers.c.name, employers.c.created_at).where(employers.c.worker_id == worker)
+                select(employers.c.id, employers.c.name, employers.c.created_at).where(
+                    employers.c.worker_id == worker
+                )
             ).mappings()
             if source_time(row["created_at"]) <= anchor
         ]
+        known = [row["name"] for row in known_rows]
         validate_grounded_operations(ops, recordings, known)
+        replayed = parse(recordings[0]["stt_verbatim"], employers=known, today=anchor.date())
+        for row in recordings[1:]:
+            replayed = fill_field(replayed, replayed.missing[0], row["stt_verbatim"], employers=known)
+        decision = resolve_employer(replayed.spoken_employer, known_rows, intent="ADD_ENTRIES")
+        if decision.status not in {"exact", "auto_match", "candidate_question", "new_name_question"}:
+            raise ValueError("unresolved_employer")
+        allowed = {normalize(decision.employer_name)}
+        if replayed.spoken_employer:
+            allowed.add(normalize(replayed.spoken_employer))
+        if any(normalize(op["employer"]) not in allowed for op in ops):
+            raise ValueError("ungrounded_employer")
+        return decision
+
+    @staticmethod
+    def _identity_details(decision):
+        return dict(
+            status=decision.status,
+            employer_id=decision.employer_id,
+            employer_name=decision.employer_name,
+            spoken_name=decision.spoken_name,
+        )
+
+    @staticmethod
+    def _identity_binding(worker, payload):
+        """Exact server consent scope, outside the historical financial chain."""
+        return dict(
+            worker_id=worker,
+            identity_batch_id=payload.get("identity_batch_id"),
+            final_batch_id=payload["batch_id"],
+            ops=payload["ops"],
+            sources=payload["sources"],
+            identity_decision=payload["identity_decision"],
+            input_mode=payload["input_mode"],
+        )
+
+    def _check_identity(self, conn, worker, payload, decision, *, require_acceptance):
+        expected = self._identity_details(decision) if decision is not None else None
+        if payload.get("identity_decision") != expected:
+            raise ValueError("invalid_identity_decision")
+        if decision is None:
+            if payload.get("identity_ack_id") is not None:
+                raise ValueError("unexpected_identity_acknowledgement")
+            return
+        if any(normalize(op["employer"]) != normalize(decision.employer_name) for op in payload["ops"]):
+            raise ValueError("ungrounded_employer")
+        if decision.employer_id is not None:
+            owned = conn.execute(
+                select(employers.c.name).where(
+                    employers.c.id == decision.employer_id, employers.c.worker_id == worker
+                )
+            ).first()
+            if owned is None or normalize(owned.name) != normalize(decision.employer_name):
+                raise ValueError("invalid_candidate_employer")
+        elif conn.scalar(
+            select(employers.c.id).where(
+                employers.c.worker_id == worker, employers.c.name_norm == normalize(decision.employer_name)
+            )
+        ):
+            raise ValueError("identity_resolution_changed")
+        needed = decision.status in {"candidate_question", "new_name_question"}
+        if not needed:
+            if payload.get("identity_ack_id") is not None or any(
+                item["role"] == "IDENTITY_CONFIRMATION" for item in payload["sources"]
+            ):
+                raise ValueError("unexpected_identity_acknowledgement")
+            return
+        if require_acceptance:
+            identity_id = payload.get("identity_ack_id")
+            if type(identity_id) is not int:
+                raise ValueError("identity_acknowledgement_required")
+            accepted = conn.execute(
+                select(audit.c.detail_json).where(
+                    audit.c.id == identity_id,
+                    audit.c.worker_id == worker,
+                    audit.c.event == "IDENTITY_ACKNOWLEDGED",
+                )
+            ).first()
+            expected_binding = self._identity_binding(worker, payload)
+            if accepted is None or json.loads(accepted.detail_json) != expected_binding:
+                raise ValueError("invalid_identity_acknowledgement")
 
     def _validate_source(self, conn, worker, utterance_id, audio_sha256):
         if type(audio_sha256) is not str:
@@ -303,6 +412,54 @@ class Ledger:
                 confirmation = source(**confirmation_source, role="CONFIRMATION")
                 if confirmation["utterance_id"] in source_ids(payload):
                     raise ValueError("reused_confirmation_source")
+            if state["state"] == "AWAITING_CONFIRM" and answer:
+                if type(payload.get("stage")) is not str or payload["stage"] not in {"IDENTITY", "FINAL"}:
+                    raise ValueError("invalid_confirmation_stage")
+                if payload["stage"] == "IDENTITY":
+                    sources = pending_sources(
+                        payload.get("utterance_id"), payload.get("audio_sha256", ""), payload.get("sources")
+                    )
+                    if payload.get("input_mode") != "speech" or not sources:
+                        raise ValueError("invalid_pending_input_mode")
+                    if any(item["role"] == "IDENTITY_CONFIRMATION" for item in sources):
+                        raise ValueError("unexpected_identity_source")
+                    validated = validate_operations(
+                        payload.get("ops"), today=now().astimezone(ZoneInfo("Asia/Kolkata")).date()
+                    )
+                    decision = self._validate_grounding(
+                        conn, worker, [op.pending_dict() for op in validated], sources
+                    )
+                    self._check_identity(conn, worker, payload, decision, require_acceptance=False)
+                    if decision.status not in {"candidate_question", "new_name_question"}:
+                        raise ValueError("invalid_identity_stage")
+                    if confirmation:
+                        sources.append(
+                            source(
+                                confirmation["utterance_id"],
+                                confirmation["audio_sha256"],
+                                "IDENTITY_CONFIRMATION",
+                            )
+                        )
+                        # Revalidate the full chronology and positive identity transcript.
+                        self._validate_grounding(
+                            conn, worker, [op.pending_dict() for op in validated], sources
+                        )
+                    successor = dict(payload)
+                    successor.update(stage="FINAL", batch_id=uid(), identity_batch_id=batch, sources=sources)
+                    accepted = conn.execute(
+                        insert(audit).values(
+                            worker_id=worker,
+                            event="IDENTITY_ACKNOWLEDGED",
+                            detail_json=json.dumps(
+                                self._identity_binding(worker, successor), ensure_ascii=False
+                            ),
+                            created_at=now().isoformat(),
+                        )
+                    )
+                    successor["identity_ack_id"] = accepted.inserted_primary_key[0]
+                    self._state(conn, worker, "AWAITING_CONFIRM", successor)
+                    self._mark_sources(conn, worker, source_ids(successor), "AWAITING_CONFIRM")
+                    return
             if answer:
                 sources = pending_sources(
                     payload.get("utterance_id"), payload.get("audio_sha256", ""), payload.get("sources")
@@ -341,14 +498,16 @@ class Ledger:
                     )
                     if payload.get("input_mode") != ("speech" if numeric_sources else "internal"):
                         raise ValueError("invalid_pending_input_mode")
-                    self._validate_grounding(
+                    decision = self._validate_grounding(
                         conn, worker, [op.pending_dict() for op in validated], numeric_sources
                     )
+                    self._check_identity(conn, worker, payload, decision, require_acceptance=True)
                     self._validate_source(
                         conn, worker, payload.get("utterance_id"), payload.get("audio_sha256", "")
                     )
                     for op in validated:
-                        employer_id = conn.scalar(
+                        employer_id = decision.employer_id if decision is not None else None
+                        employer_id = employer_id or conn.scalar(
                             select(employers.c.id).where(
                                 employers.c.worker_id == worker,
                                 employers.c.name_norm == normalize(op.employer),

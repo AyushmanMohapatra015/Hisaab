@@ -36,6 +36,21 @@ def profile(client):
     return {"Authorization": "Bearer " + response.json()["token"]}
 
 
+def acknowledge_identity(client, headers, result):
+    assert result["confirmation_stage"] == "IDENTITY"
+    assert client.get("/api/employers", headers=headers).json() == []
+    response = client.post(
+        "/api/confirm", headers=headers, json={"batch_id": result["batch_id"], "answer": "yes"}
+    )
+    assert response.status_code == 200, response.text
+    final = response.json()
+    assert final["state"] == "AWAITING_CONFIRM" and final["confirmation_stage"] == "FINAL"
+    assert final["batch_id"] != result["batch_id"]
+    assert client.get("/api/ledger", headers=headers).json() == []
+    assert client.get("/api/employers", headers=headers).json() == []
+    return final
+
+
 def test_offline_end_to_end_confirmation_undo_and_delete(client):
     headers = profile(client)
     audio = wav_bytes()
@@ -48,6 +63,7 @@ def test_offline_end_to_end_confirmation_undo_and_delete(client):
     media = result["reply_audio_url"]
     assert client.get(media).status_code == 200
     assert client.get(media.replace("signature=", "signature=bad")).status_code == 403
+    result = acknowledge_identity(client, headers, result)
     result = client.post(
         "/api/confirm", headers=headers, json={"batch_id": result["batch_id"], "answer": "yes"}
     ).json()
@@ -191,6 +207,7 @@ def test_confirm_rejects_a_corrupted_pending_operation_without_writes(client):
     result = client.post(
         "/api/utterance", headers=headers, files={"audio": ("sample.wav", wav_bytes(), "audio/wav")}
     ).json()
+    result = acknowledge_identity(client, headers, result)
     worker_id = client.app.state.ledger.authenticate(headers["Authorization"].split()[1])
     _, payload = client.app.state.ledger.state(worker_id)
     payload["ops"][0]["rate_inr"] = 500.9
@@ -220,6 +237,7 @@ def test_large_total_readback_cannot_turn_a_successful_commit_into_conflict(clie
         "/api/utterance", headers=headers, files={"audio": ("large.wav", wav_bytes(), "audio/wav")}
     ).json()
     assert result["state"] == "AWAITING_CONFIRM", result
+    result = acknowledge_identity(client, headers, result)
     response = client.post(
         "/api/confirm", headers=headers, json={"batch_id": result["batch_id"], "answer": "yes"}
     )
@@ -238,6 +256,7 @@ def test_tts_disk_failure_after_commit_still_reports_saved_entries(client):
     result = client.post(
         "/api/utterance", headers=headers, files={"audio": ("sample.wav", wav_bytes(), "audio/wav")}
     ).json()
+    result = acknowledge_identity(client, headers, result)
     client.app.state.tts.synthesize = AsyncMock(side_effect=OSError("synthetic disk failure"))
     response = client.post(
         "/api/confirm", headers=headers, json={"batch_id": result["batch_id"], "answer": "yes"}

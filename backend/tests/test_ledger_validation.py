@@ -188,6 +188,10 @@ def test_source_must_belong_to_worker_and_match_its_hash_at_both_boundaries(ledg
         with pytest.raises(ValueError):
             ledger.prepare(a, [work()], sha, source)
     batch = ledger.prepare(a, [work()], "evidence", "source-a")
+    assert ledger.state(a)[1]["stage"] == "IDENTITY"
+    ledger.confirm(a, batch, True)
+    assert ledger.entries(a) == [] and ledger.employers(a) == []
+    batch = ledger.state(a)[1]["batch_id"]
     _, payload = ledger.state(a)
     payload["utterance_id"] = "source-b"
     with ledger.transaction() as conn:

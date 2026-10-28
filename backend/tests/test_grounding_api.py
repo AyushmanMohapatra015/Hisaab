@@ -71,6 +71,12 @@ def test_unsupported_parser_value_is_discarded_before_readback(client, monkeypat
 def test_invalid_pending_numbers_do_not_commit_or_crash_voice_confirmation(client, method):
     instance, worker, headers = client
     proposal = speak(instance, headers, "work").json()
+    assert proposal["confirmation_stage"] == "IDENTITY"
+    proposal = instance.post(
+        "/api/confirm", headers=headers, json={"batch_id": proposal["batch_id"], "answer": "yes"}
+    ).json()
+    assert proposal["confirmation_stage"] == "FINAL"
+    assert instance.get("/api/ledger", headers=headers).json() == []
     ledger = instance.app.state.ledger
     payload = ledger.state(worker)[1]
     payload["ops"][0]["rate_inr"] = 999
@@ -129,6 +135,12 @@ def test_initial_parse_uses_upload_date_when_processing_finishes_later(client, m
     proposal = response.json()
     assert proposal["state"] == "AWAITING_CONFIRM", proposal
     assert proposal["ops_preview"][0]["date"] == "2026-10-27"
+    assert proposal["confirmation_stage"] == "IDENTITY"
+    proposal = instance.post(
+        "/api/confirm", headers=headers, json={"batch_id": proposal["batch_id"], "answer": "yes"}
+    ).json()
+    assert proposal["confirmation_stage"] == "FINAL"
+    assert instance.get("/api/ledger", headers=headers).json() == []
     assert (
         instance.post(
             "/api/confirm", headers=headers, json={"batch_id": proposal["batch_id"], "answer": "yes"}

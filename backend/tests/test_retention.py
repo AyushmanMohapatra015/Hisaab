@@ -43,6 +43,10 @@ def test_cleanup_removes_only_expired_owned_audio_preserving_ledger_evidence(tmp
         "evidence",
         "old",
     )
+    assert ledger.state(worker)[1]["stage"] == "IDENTITY"
+    ledger.confirm(worker, batch, True)
+    assert ledger.entries(worker) == [] and ledger.employers(worker) == []
+    batch = ledger.state(worker)[1]["batch_id"]
     ledger.confirm(worker, batch, True)
     assert cleanup_audio(ledger, tmp_path, 30) == 1
     assert not (directory / "old.original").exists()

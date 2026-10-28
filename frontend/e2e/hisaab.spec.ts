@@ -10,6 +10,11 @@ test('worker confirms a batch, checks the ledger, voids payment, exports and del
   // There are no employer cards until an explicit confirmation.
   await expect(page.getByRole('button',{name:/शर्मा जी.*दिन का काम/})).toHaveCount(0)
   await page.getByRole('button',{name:'✓ हाँ, सही है'}).click()
+  await expect(page.getByText('नया मालिक शर्मा जी जोड़ूँ?')).toHaveCount(0)
+  await expect(page.getByRole('button',{name:/शर्मा जी.*दिन का काम/})).toHaveCount(0)
+  // Employer acknowledgement is separate from the final full-entry read-back.
+  await expect(page.getByText(/तारीख .*सही है\?/)).toBeVisible()
+  await page.getByRole('button',{name:'✓ हाँ, सही है'}).click()
   const employer = page.getByRole('button',{name:/शर्मा जी.*दिन का काम/})
   await expect(employer).toContainText('₹300')
   await employer.click()

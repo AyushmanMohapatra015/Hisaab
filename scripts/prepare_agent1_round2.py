@@ -18,12 +18,16 @@ COMMON = [
     "docs/changes/multi-recording-provenance.md",
     "docs/changes/ledger-validation.md",
     "docs/changes/balance-clarification.md",
+    "docs/changes/privacy-lifecycle.md",
     "backend/pyproject.toml",
     "ruff.toml",
     ".env.example",
     "backend/app/main.py",
     "backend/app/config.py",
     "backend/app/api/schemas.py",
+    "backend/app/api/locks.py",
+    "backend/app/audio/tts_retention.py",
+    "backend/app/gnani/tts.py",
     "backend/app/ledger/service.py",
     "backend/app/ledger/validation.py",
     "backend/app/ledger/models.py",
@@ -40,6 +44,9 @@ COMMON = [
     "backend/tests/test_grounding_api.py",
     "backend/tests/test_provenance.py",
     "backend/tests/test_api.py",
+    "backend/tests/test_cache_lifecycle.py",
+    "backend/tests/test_profile_locks.py",
+    "backend/tests/test_tts_retention.py",
     "backend/tests/fixtures/stt.json",
     "frontend/src/worker/App.tsx",
     "frontend/src/api.ts",
@@ -49,6 +56,13 @@ SPECIFIC = {
     1: ["backend/tests/test_parse.py", "backend/tests/test_balance_clarification.py"],
     2: ["backend/tests/test_ledger.py", "backend/tests/test_ledger_validation.py"],
 }
+PART1_INTEGRATED = [
+    "backend/app/nlu/employers.py",
+    "backend/tests/test_employers.py",
+    "backend/tests/test_employer_ledger.py",
+    "backend/tests/test_employer_api.py",
+    "docs/changes/employer-resolution.md",
+]
 
 
 def save(filename, content):
@@ -61,7 +75,8 @@ def save(filename, content):
 
 def build(part, base, part2_ready=False):
     assignment = f"docs/agents/AGENT1_ROUND2_PART{part}.md"
-    paths = sorted(set(COMMON + SPECIFIC[part] + [assignment]))
+    integrated = [relative for relative in PART1_INTEGRATED if (ROOT / relative).is_file()]
+    paths = sorted(set(COMMON + SPECIFIC[part] + integrated + [assignment]))
     manifest, blocks = [], []
     for relative in paths:
         source = ROOT / relative
@@ -119,6 +134,14 @@ def main():
         help="Coordinator only: regenerate Part 2 after Part 1 has been integrated and verified",
     )
     args = parser.parse_args()
+    if args.part2_ready:
+        missing = [relative for relative in PART1_INTEGRATED if not (ROOT / relative).is_file()]
+        if missing:
+            raise ValueError(
+                "Part 2 is not ready: Part 1 implementation/test files are missing: "
+                + ", ".join(missing)
+                + ". Integrate, review and test Part 1 before marking Part 2 ready."
+            )
     if not DESTINATION.resolve().is_relative_to(ROOT):
         raise ValueError("Unsafe packet destination")
     DESTINATION.mkdir(parents=True, exist_ok=True)
@@ -127,7 +150,8 @@ def main():
         cwd=ROOT,
         text=True,
     ).strip()
-    for part in (1, 2):
+    # Preserve the exact original Part 1 upload that produced the response.
+    for part in (2,) if args.part2_ready else (1, 2):
         build(part, base, args.part2_ready if part == 2 else False)
     part = 2 if args.part2_ready else 1
     upload = "PART2_UPLOAD.md" if args.part2_ready else "PART1_UPLOAD.md"

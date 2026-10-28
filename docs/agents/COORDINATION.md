@@ -6,7 +6,7 @@ Use multiple agents extensively to improve implementation and review quality. Th
 
 ## Before running several implementation agents
 
-The coordinator branch is `main`, committed through `ab8832d` (including G1 grounding and the Round 2 Agent 1 packets). The 2026-10-28 generated speech retention and profile-lock lifecycle tasks are locally modified/new. Preserve these and unrelated task documents. Use explicit source paths, inspect staged diffs and keep credentials, recordings, databases, generated bundles and dependency directories out of commits.
+The coordinator branch is `main`, committed through `30b16ad` (including G1 and privacy lifecycle). Corrected Part 1 employer resolution and consent are locally integrated/tested; the refreshed Part 2 packet includes that source. Preserve these and unrelated task documents. Use explicit source paths, inspect staged diffs and keep credentials, recordings, databases, generated bundles and dependency directories out of commits.
 
 Do not treat `git diff --check` as a complete review of an untracked scaffold: untracked files do not appear in an ordinary diff. The coordinator must inspect the staged baseline.
 
@@ -15,6 +15,13 @@ Create a branch/worktree for each external implementation stream. Each worktree 
 Do not change global Git trust settings or machine security policy to facilitate this. Use the existing environment's approval mechanism where needed. Filesystem permissions still apply to worktree and `.git` operations.
 
 ## Ownership map
+
+Workflow preference (2026-10-28): external web Agent 1 receives substantial,
+sequential implementation packets. This workspace primarily reviews, corrects,
+integrates and verifies its responses. Focus on one integration stream at a time;
+do not launch additional internal subagents without a new explicit request.
+The Part 1 NLU/ledger/regression agents produced saved, verified changes; the
+final independent-review attempt hit a usage limit without completing a review.
 
 | Role | Cohesive assignment | Owns | Dependency |
 |---|---|---|---|
@@ -38,8 +45,8 @@ ports are 5174/8110/8111, while coordinator ports stay 5173/8000/8001.
 
 External web Agent 1 Round 2 is split into `AGENT1_ROUND2_PART1.md` (employer
 resolution/identity conversation) and `AGENT1_ROUND2_PART2.md` (staged G3/G6).
-Generate one-file snapshots with `scripts/prepare_agent1_round2.py`; send only
-`Agent1/Round2/PART1_UPLOAD.md` now. The external agent returns code/test proposals
+Generate one-file snapshots with `scripts/prepare_agent1_round2.py`; Part 1 is now
+accepted and the next upload is `Agent1/Round2/PART2_UPLOAD.md`. The external agent returns code/test proposals
 and cannot execute them. After accepting/verifying Part 1, refresh Part 2 using
 `--part2-ready`. A prior AI response is not an accepted implementation baseline.
 Keep acknowledgement recordings distinct from G1's numeric clarification replay.

@@ -41,9 +41,16 @@ def recording(ledger, worker, text, identity="statement", created_at=None):
 
 
 def prepare(ledger, worker, ops, sources):
-    return ledger.prepare(
+    batch = ledger.prepare(
         worker, ops, sources[0]["audio_sha256"], sources[0]["utterance_id"], sources=sources
     )
+    if ledger.state(worker)[1]["stage"] == "IDENTITY":
+        ledger.confirm(worker, batch, True)
+        assert ledger.entries(worker) == [] and ledger.employers(worker) == []
+        final = ledger.state(worker)[1]
+        assert final["stage"] == "FINAL" and final["batch_id"] != batch
+        batch = final["batch_id"]
+    return batch
 
 
 @pytest.mark.parametrize("change", ["rate", "days", "payment", "swap", "date", "extra", "kind"])

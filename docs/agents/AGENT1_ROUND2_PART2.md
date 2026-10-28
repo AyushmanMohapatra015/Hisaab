@@ -7,6 +7,61 @@ read-back. This is Part 2 of a major safety assignment, not a generic review.
 
 ## Source refresh and execution limits
 
+### Coordinator checkpoint — 2026-10-28
+
+Part 1 has been corrected, integrated and verified in the supplied source:
+369 backend tests and five focused browser checks pass. Read
+`docs/changes/employer-resolution.md` for the accepted contract and limits.
+The original response's UNRUN code is superseded by the actual attached files.
+Use the newly generated `PART2_UPLOAD.md`; the old preview is obsolete.
+
+Actual accepted interfaces: `Ledger.prepare` returns a batch ID with pending
+`stage="IDENTITY"|"FINAL"`, canonical `ops` and `identity_decision`.
+`Ledger.confirm` consumes identity yes atomically, writes authoritative
+`IDENTITY_ACKNOWLEDGED` audit metadata referenced by `identity_ack_id`, and rotates
+to a fresh FINAL batch without financial writes. There is no separate
+`prepare_identity_check`/`acknowledge_identity` API. All missing fields are
+collected before identity. `main.proposal_reply` renders the current question.
+Financial stages go after resolved fields/identity and before final G5 read-back.
+
+The coordinator fixed these original-response issues; keep those fixes:
+
+- Source-order validation must handle the actual stored shape: the response
+  appends `(role, row)` tuples but indexes the preceding tuple as a row mapping.
+  Cover two or more source recordings, including spoken acknowledgements.
+- Speech-backed first-employer proposals must require identity acknowledgement.
+  The response's test-compatibility exemption when there are no known employers
+  must not become a production bypass. Internal source-free seeds are separate.
+- Button acknowledgements need authoritative server-side records bound to the
+  worker, proposal generation and acknowledged identity. A returned dictionary
+  with `method="button"` is not proof that the stage was accepted. Consume a
+  stage once, atomically, before exposing its successor.
+- If identity acknowledgement precedes remaining numeric clarifications, define
+  how those later sources extend the proposal without discarding identity consent
+  or silently reusing it for a changed employer. Do not assume an immutable digest
+  of all numeric sources can remain equal after another clarification is added.
+- Final addition writes must explicitly require the accepted `FINAL` stage;
+  rejecting only `IDENTITY` would leave new `PLAUSIBILITY`/`DUPLICATE` stages able
+  to fall through to the old write path. Reject unknown/malformed stages. Keep
+  the separately validated VOID confirmation path intact.
+- The response's `_proposal_digest` hashes numeric recording IDs/hashes only.
+  It is not the full financial acknowledgement fingerprint required below; bind
+  worker, generation, operations, employer, policy and authoritative risk inputs.
+
+The accepted `_identity_binding` instead stores exact server-derived values,
+including the FINAL batch ID and ordered source list, in an authoritative audit
+row. Additional financial-stage batch rotations and acknowledgement clips change
+those values. Design a validated stage chain or equivalent explicit rebinding;
+do not blindly copy the old `identity_ack_id` to a new batch or weaken the exact
+identity check. Extend role validation and template handling for each new stage.
+
+Preserve the coordinator's 2026-10-28 lifecycle integration in `main.py`:
+`ProfileLocks`, profile-existence recheck after acquisition, balance/delete
+serialization, startup/hourly TTS cleanup and its synthesis lock. Preserve cache
+generation TTL and the five-minute playback margin in `gnani/tts.py`. Include
+these modules and their regression tests in the refreshed snapshot. Extend the
+current implementation with narrow changes rather than restoring old adapters.
+
 - You have only the attached single-file snapshot and its inventory/SHA256
   hashes. You cannot access/edit the repository, run commands/tests, create
   commits, deploy or call providers. Proposed tests/commands are **UNRUN**.

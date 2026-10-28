@@ -39,6 +39,10 @@ def test_upgrade_from_previous_schema_preserves_entries_and_backfills_only_known
         "legacy-hash",
         "known-clip",
     )
+    assert ledger.state(worker)[1]["stage"] == "IDENTITY"
+    ledger.confirm(worker, batch, True)
+    assert ledger.entries(worker) == [] and ledger.employers(worker) == []
+    batch = ledger.state(worker)[1]["batch_id"]
     ledger.confirm(worker, batch, True)
     with ledger.engine.connect() as conn:
         before = [dict(row) for row in conn.execute(select(entries)).mappings()]

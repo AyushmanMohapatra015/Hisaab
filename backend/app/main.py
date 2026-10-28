@@ -133,9 +133,37 @@ def create_app(settings: Settings | None = None):
             result["audio_unavailable"] = True
         return result
 
+    async def proposal_reply(identity, pending, prefix="", **extra):
+        ops = pending["ops"]
+        if pending["stage"] == "IDENTITY":
+            decision = pending["identity_decision"]
+            text = phrases.employer_question(decision["status"], decision["employer_name"])
+        else:
+            text = ""
+            if any(
+                op["kind"] == "WORK"
+                and (not 100 <= op["rate_inr"] <= 3000 or op["days"] > 31)
+                or op.get("amount_inr", 0) > 100000
+                for op in ops
+            ):
+                text += phrases.SAFETY
+            text += phrases.preview(ops)
+        return await reply(
+            identity,
+            "AWAITING_CONFIRM",
+            prefix + text,
+            batch_id=pending["batch_id"],
+            ops_preview=ops,
+            confirmation_stage=pending["stage"],
+            **extra,
+        )
+
     async def confirmed(identity, batch, yes, confirmation_source=None):
         _, pending = app.state.ledger.state(identity)
         app.state.ledger.confirm(identity, batch, yes, confirmation_source=confirmation_source)
+        state, successor = app.state.ledger.state(identity)
+        if yes and state == "AWAITING_CONFIRM":
+            return await proposal_reply(identity, successor)
         employers = app.state.ledger.employers(identity)
         if not yes:
             text = phrases.REJECTED
@@ -319,13 +347,6 @@ def create_app(settings: Settings | None = None):
         ):
             return await reply(identity, "NEEDS_CLARIFICATION", phrases.AGAIN, utterance_id=utterance_id)
         warning = phrases.REPLACED if state in {"AWAITING_CONFIRM", "AWAITING_UNDO_CONFIRM"} else ""
-        if any(
-            op["kind"] == "WORK"
-            and (not 100 <= op["rate_inr"] <= 3000 or op["days"] > 31)
-            or op.get("amount_inr", 0) > 100000
-            for op in result.ops
-        ):
-            warning += phrases.SAFETY
         try:
             primary = sources[0]
             batch = ledger.prepare(
@@ -340,16 +361,15 @@ def create_app(settings: Settings | None = None):
             ledger._mark_sources(
                 conn, identity, [item["utterance_id"] for item in sources], "AWAITING_CONFIRM"
             )
-        return await reply(
+        _, pending = ledger.state(identity)
+        return await proposal_reply(
             identity,
-            "AWAITING_CONFIRM",
-            warning + phrases.preview(result.ops),
-            batch_id=batch,
+            pending,
+            prefix=warning,
             utterance_id=utterance_id,
             transcript=transcript,
             primary_utterance_id=primary["utterance_id"],
             source_utterance_ids=[item["utterance_id"] for item in sources],
-            **{"ops_preview": result.ops},
         )
 
     async def process(identity, record):
