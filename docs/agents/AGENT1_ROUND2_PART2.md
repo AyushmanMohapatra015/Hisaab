@@ -55,7 +55,9 @@ those values. Design a validated stage chain or equivalent explicit rebinding;
 do not blindly copy the old `identity_ack_id` to a new batch or weaken the exact
 identity check. Extend role validation and template handling for each new stage.
 
-Preserve the coordinator's 2026-10-28 lifecycle integration in `main.py`:
+Preserve the recording retry counter/migration and `UTTERANCE_RETRY_LIMIT`
+enforcement; see the attached `docs/changes/retry-limits.md` and tests.
+Also preserve the coordinator's 2026-10-28 lifecycle integration in `main.py`:
 `ProfileLocks`, profile-existence recheck after acquisition, balance/delete
 serialization, startup/hourly TTS cleanup and its synthesis lock. Preserve cache
 generation TTL and the five-minute playback margin in `gnani/tts.py`. Include

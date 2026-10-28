@@ -26,6 +26,7 @@ utterances = Table(
     Column("audio_path", String),
     Column("audio_sha256", String),
     Column("original_filename", String),
+    Column("retry_count", Integer, nullable=False, server_default="0"),
     Column("duration_ms", Integer),
     Column("stt_verbatim", Text),
     Column("stt_itn", Text),

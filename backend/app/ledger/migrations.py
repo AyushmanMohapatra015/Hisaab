@@ -12,6 +12,10 @@ def migrate_schema(engine):
             columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(utterances)")}
             if "original_filename" not in columns:
                 conn.exec_driver_sql("ALTER TABLE utterances ADD COLUMN original_filename TEXT")
+            if "retry_count" not in columns:
+                conn.exec_driver_sql(
+                    "ALTER TABLE utterances ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0"
+                )
             for row in (
                 conn.execute(
                     text(

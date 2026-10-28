@@ -19,6 +19,8 @@
 
 ## Verification
 
+- **372 backend tests pass**, five Windows symlink cases skipped, after recording retry limits: default two persistent application retries per failed recording, configurable 0–10, with an additive counter migration. See `docs/changes/retry-limits.md`. Provider transport retries and HTTP-attempt budgets remain separate. No new browser checks or live calls in this task.
+
 - **Part 1 integration: 369 backend tests pass**, five Windows symlink cases skipped. Five focused actual-backend browser checks pass (desktop/phone worker flows plus three confirmation captures); the 393px final read-back was inspected. Ruff passes. The coordinator completed integration/review; the final independent-review attempt hit a usage limit without returning review findings. No live calls or new physical-device claims.
 
 - **2026-10-28: 308 backend tests pass**, with five real symlink tests skipped because this host denies symlink creation; five portable Windows reparse-point checks pass. Generated speech retention and cancellation-safe profile-lock cleanup are implemented, including stale-profile checks and balance/delete serialization. Startup/hourly integration and signed-link TTL boundaries are covered. Ruff passes; no frontend changes or live speech calls. See `docs/changes/privacy-lifecycle.md`.
@@ -54,7 +56,7 @@ follow-up packet predates them; do not overwrite them with older replacements.
 1. Broaden supported language/conversation coverage. G1 numeric replay, query clarification and multi-recording provenance are implemented. Secondary source metadata is outside the original financial integrity chain; grounding is not a speech-accuracy or database-compromise guarantee.
 2. External Agent 1 Round 2 Part 1 is integrated with coordinator fixes and passing tests. See `docs/changes/employer-resolution.md`; preserve its actual source rather than the original proposed signatures.
 3. Send the refreshed `Agent1/Round2/PART2_UPLOAD.md`: configurable staged G3 plausibility/overpayment and G6 duplicate acknowledgements with transaction rechecks. It contains accepted Part 1 and lifecycle source/tests. The old Part 2 preview is obsolete. G2 cross-pass comparison remains optional separate work and is still rejected by configuration.
-4. Stronger per-profile/global retry limits remain. Generated TTS cache retention and process-lock lifecycle cleanup are implemented, alongside original/converted recording retention. Use one worker until shared locking exists. Tighten upload limits at the deployment proxy too.
+4. Per-recording application retries are persistently capped (default two). Broader per-profile/global time-window limits remain. Generated TTS cache retention and process-lock lifecycle cleanup are implemented, alongside original/converted recording retention. Use one worker until shared locking exists. Tighten upload limits at the deployment proxy too.
 5. Statement PDF plus Devanagari rendering check; complaint draft only after human authority review. No PDF endpoint is implemented yet.
 6. Self-host a Devanagari font subset, final PWA install icons/Android install check, spoken onboarding/voice selection, replay/autoplay and voice-confirm checks on real devices. Unsupported-browser/mic error text exists; numeric fallback is pending.
 7. Expand evaluation to telephone-band/speakerphone variants and configuration comparisons; collect real metrics and build the full acceptance matrix. Initial harness evaluates independent utterances, not multi-turn conversations.

@@ -403,7 +403,8 @@ def create_app(settings: Settings | None = None):
                 "ERROR",
                 phrases.FAILED,
                 utterance_id=record["id"],
-                retry_allowed=isinstance(exc, SpeechError),
+                retry_allowed=isinstance(exc, SpeechError)
+                and record.get("retry_count", 0) < cfg.utterance_retry_limit,
                 error_code=str(exc),
             )
 
@@ -496,6 +497,24 @@ def create_app(settings: Settings | None = None):
                 raise HTTPException(409, "retry_superseded")
             record = dict(row)
             record["original_filename"] = row["original_filename"] or "clip.wav"
+            if record["audio_path"] and Path(record["audio_path"]).is_file():
+                # Reserve before awaiting speech. Failures and interrupted attempts
+                # still consume this recording's persisted application retry quota.
+                with app.state.ledger.transaction() as conn:
+                    count = conn.scalar(
+                        update(utterances)
+                        .where(
+                            utterances.c.id == utterance_id,
+                            utterances.c.worker_id == identity,
+                            utterances.c.status == "FAILED",
+                            utterances.c.retry_count < cfg.utterance_retry_limit,
+                        )
+                        .values(retry_count=utterances.c.retry_count + 1)
+                        .returning(utterances.c.retry_count)
+                    )
+                    if count is None:
+                        raise HTTPException(429, "recording_retry_limit")
+                record["retry_count"] = count
             return await process(identity, record)
 
     @app.post("/api/confirm")

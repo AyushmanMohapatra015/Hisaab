@@ -2,6 +2,7 @@
 
 | Date | Decision | Reason |
 |---|---|---|
+| 2026-10-28 | Persist and reserve per-recording application retries before speech, default two | Bound repeated failed recordings across restarts; retain separate transport retries and global HTTP-attempt cap |
 | 2026-10-26 | Keep the supplied React/Vite/FastAPI/SQLite architecture | Matches P0, preserves a single-container deployment |
 | 2026-10-26 | Offline mock defaults and zero live-attempt cap | Credentials and credit units have not been verified |
 | 2026-10-26 | Mock STT needs a known SHA or explicit fixture filename; mock TTS is a labelled beep | Unknown audio must not appear successfully transcribed; mock success must not imply real speech |

@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     confirm_by_voice: bool = True
     credit_call_budget: int = Field(default=0, ge=0)
     profile_daily_limit: int = Field(default=60, ge=1)
+    utterance_retry_limit: int = Field(default=2, ge=0, le=10)
     data_dir: Path = Path("data")
     db_url: str = "sqlite:///./data/hisaab.db"
     allowed_origins: str = "http://localhost:5173"
