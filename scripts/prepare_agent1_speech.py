@@ -1,5 +1,6 @@
-"""Package speech Part A in small complete-file attachments; Part B stays queued."""
+"""Package speech assignments in small complete-file source attachments."""
 
+import argparse
 import hashlib
 import re
 from pathlib import Path
@@ -27,12 +28,27 @@ SOURCES = (
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--part", choices=("A", "B1"), default="A")
+    args = parser.parse_args()
+    sources = SOURCES
+    if args.part == "B1":
+        sources += (
+            "backend/app/gnani/stt_contract.py",
+            "backend/app/nlu/parse.py",
+            "backend/app/nlu/employers.py",
+            "backend/app/nlu/normalize.py",
+            "backend/app/nlu/numbers_hi.py",
+            "backend/app/ledger/validation.py",
+            "backend/pyproject.toml",
+            "ruff.toml",
+        )
     destination = ROOT / "Agent1" / "Speech"
     if destination.is_symlink() or not destination.resolve().is_relative_to(ROOT):
         raise ValueError("Unsafe destination")
     destination.mkdir(parents=True, exist_ok=True)
     groups, group, size = [], [], 0
-    for relative in SOURCES:
+    for relative in sources:
         path = ROOT / relative
         if path.is_symlink() or not path.resolve().is_relative_to(ROOT):
             raise ValueError("Unsafe source")
@@ -50,12 +66,12 @@ def main():
         size += length
     if group:
         groups.append(group)
-    instruction = (ROOT / "docs/agents/AGENT1_SPEECH_PART_A.md").read_text(encoding="utf-8")
+    instruction = (ROOT / f"docs/agents/AGENT1_SPEECH_PART_{args.part}.md").read_text(encoding="utf-8")
     for index, blocks in enumerate(groups, 1):
-        target = destination / f"PART_A_{index:02}.md"
+        target = destination / f"PART_{args.part}_{index:02}.md"
         if target.is_symlink():
             raise ValueError("Unsafe output")
-        header = f"# Speech Part A attachment {index}/{len(groups)}\n\n"
+        header = f"# Speech Part {args.part} attachment {index}/{len(groups)}\n\n"
         if index == 1:
             header += instruction + "\n\n"
         header += "Read ALL attachments before implementation. Source includes current local changes.\n\n"

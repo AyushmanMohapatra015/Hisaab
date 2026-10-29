@@ -51,3 +51,13 @@
 | 2026-10-29 | Validate the complete labelled corpus before provider work and delegate explicit-model evaluation in sequential packets | Catch invalid financial/audio inputs before spending; retain v2.5 default until measured comparisons justify a switch |
 
 2026-10-29: Speech Part A integrated with coordinator fixes: corrected proposal syntax, aligned topic/previous-text limits with official REST documentation, retained Prisma v2.5 default and explicit v3.0 opt-in. Added response-model provenance and mismatch rejection, model/context-isolated evaluation caches and run accounting. 31 focused offline tests pass. No live calls; real speech quality remains unmeasured. Part B source packet must be refreshed before handoff.
+
+
+2026-10-29: Speech integration regression review: **566 backend tests passed,
+5 Windows symlink cases skipped**. Existing Starlette TestClient deprecation
+warning remains. Current commit at review: a15604e. No live provider calls.
+Part B split into B1 (evaluation correctness and paired comparison) and B2
+(conversation replay, queued). B1 packet refreshed from integrated source. Review
+identified cache-only live-source selection, whole-plan context validation, failure
+checkpoints and retry-aware per-run budgets as B1 requirements, not completed
+capabilities. See docs/changes/speech-review-and-handoff.md.

@@ -1,6 +1,8 @@
 # Agent 1: speech evaluation, Part B — paired comparisons and conversations
 
-PREVIEW ONLY: refresh source after Part A integration. This is substantial
+ROADMAP ONLY: send AGENT1_SPEECH_PART_B1.md attachments first. B1 covers
+evaluation reliability and paired comparisons; B2 covers conversation replay.
+Generate B2 source only after B1 review and integration. This is substantial
 implementation work using the accepted explicit-model/provenance interfaces.
 
 Implement a paired comparison runner and report for the exact same labelled
