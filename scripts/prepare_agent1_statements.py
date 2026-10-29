@@ -18,6 +18,12 @@ SOURCES = [
     "docs/changes/privacy-lifecycle.md",
     "docs/changes/retry-limits.md",
     "docs/changes/staged-warnings.md",
+    "docs/changes/statements-part-a.md",
+    "backend/app/pdf/__init__.py",
+    "backend/app/pdf/statement.py",
+    "backend/app/pdf/templates/statement.html",
+    "backend/tests/test_statement_pdf.py",
+    "scripts/render_statement_specimens.py",
     "backend/pyproject.toml",
     "Dockerfile",
     "docker-compose.yml",
@@ -64,6 +70,7 @@ SOURCES = [
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--part-a-ready", action="store_true")
+    parser.add_argument("--part-b-ready", action="store_true")
     args = parser.parse_args()
     if DESTINATION.is_symlink() or not DESTINATION.resolve().is_relative_to(ROOT):
         raise ValueError("Unsafe destination")
@@ -74,7 +81,7 @@ def main():
         text=True,
     ).strip()
     for part in ("A", "B"):
-        ready = part == "A" and args.part_a_ready
+        ready = (part == "A" and args.part_a_ready) or (part == "B" and args.part_b_ready)
         status = "READY" if ready else "PREVIEW"
         assignment = f"docs/agents/AGENT1_STATEMENTS_PART_{part}.md"
         inventory, blocks = [], []
@@ -92,8 +99,8 @@ def main():
         text = (
             f"# Hisaab statements — Part {part} {status}\n\n"
             + (
-                "Ready for Part A implementation against the accepted staged-warning source. "
-                "Part B remains queued until Part A is integrated.\n\n"
+                f"Ready for Part {part} implementation against the supplied accepted source. "
+                "Part A backend is integrated; inspect STATUS for remaining visual checks.\n\n"
                 if ready
                 else "Queued assignment: refresh Part B after Part A integration. "
                 "This preview is not the next upload.\n\n"

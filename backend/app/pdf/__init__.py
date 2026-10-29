@@ -1,0 +1,1 @@
+"""Hindi monthly wage statements."""

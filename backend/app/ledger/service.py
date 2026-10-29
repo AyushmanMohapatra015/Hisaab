@@ -13,6 +13,14 @@ from app.nlu.employers import resolve_employer
 from app.nlu.grounding import source_time, validate_grounded_operations
 from app.nlu.normalize import normalize
 from app.nlu.parse import fill_field, parse
+from app.pdf.statement import (
+    StatementData,
+    StatementLimitError,
+    StatementNotFoundError,
+    build_statement_data,
+    parse_statement_month,
+    validate_employer_id_input,
+)
 
 from .gates import GateEvaluation, GatePolicy, evaluate_gates
 from .hashchain import entry_hash
@@ -931,6 +939,62 @@ class Ledger:
                     return dict(status="BROKEN", first_broken_entry=row["id"])
                 head = row["entry_hash"]
         return dict(status="OK", first_broken_entry=None, head=head)
+
+    def statement_snapshot(self, worker: str, employer_id: str, month: str) -> StatementData:
+        emp_id = validate_employer_id_input(employer_id)
+        parse_statement_month(month)
+        snapshot_time = now().astimezone(ZoneInfo("Asia/Kolkata"))
+        with self.engine.connect() as conn:
+            conn.exec_driver_sql("BEGIN")
+            try:
+                worker_row = (
+                    conn.execute(select(workers.c.id, workers.c.display_name).where(workers.c.id == worker))
+                    .mappings()
+                    .first()
+                )
+                if worker_row is None:
+                    raise StatementNotFoundError("worker_not_found")
+                emp_row = (
+                    conn.execute(
+                        select(employers.c.id, employers.c.name).where(
+                            employers.c.id == emp_id,
+                            employers.c.worker_id == worker,
+                        )
+                    )
+                    .mappings()
+                    .first()
+                )
+                if emp_row is None:
+                    raise StatementNotFoundError("employer_not_found")
+                all_rows = list(
+                    conn.execute(
+                        select(entries)
+                        .where(entries.c.worker_id == worker)
+                        .order_by(entries.c.seq)
+                        .limit(10001)
+                    ).mappings()
+                )
+            finally:
+                conn.rollback()
+        if len(all_rows) > 10000:
+            raise StatementLimitError("statement_history_limit_exceeded")
+        chain_head = all_rows[-1]["entry_hash"] if all_rows else "0" * 64
+        voided = {r["voids_entry_id"] for r in all_rows if r["kind"] == "VOID"}
+        active_rows = [
+            dict(r)
+            for r in all_rows
+            if r["employer_id"] == emp_id and r["kind"] != "VOID" and r["id"] not in voided
+        ]
+        return build_statement_data(
+            worker_id=worker,
+            worker_name=worker_row["display_name"],
+            employer_id=emp_row["id"],
+            employer_name=emp_row["name"],
+            month=month,
+            active_entries=active_rows,
+            chain_head=chain_head,
+            generated_at=snapshot_time,
+        )
 
     def purge(self, worker):
         with self.transaction() as conn:

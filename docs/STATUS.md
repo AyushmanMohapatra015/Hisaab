@@ -10,11 +10,18 @@ Live speech/Evon readiness and human prerequisites are recorded in
 
 Warning-policy settings now validate before numeric coercion and construct the
 pure GatePolicy; 58 new settings cases pass. The ledger/API adapters consume this
-policy. Statement Part A is ready for a refreshed source upload; Part B remains
-queued until Part A integration. See `docs/changes/gate-settings.md` for the
+policy. Statement Part A backend is integrated; Part B is ready to send using
+`Agent1/Statements/PART_B_UPLOAD.md`. See `docs/changes/gate-settings.md` for the
 earlier configuration-only milestone.
 
 **Current milestone: runnable offline vertical slice with integrated animated landing page and separate worker app. The complete challenge submission and all P0 acceptance criteria are not yet done.**
+
+2026-10-29: P0 conversion lifecycle now kills/reaps ffmpeg on cancellation as
+well as timeout, removes failed partial outputs and rejects in-place conversion.
+Eight focused process-double tests pass. See `docs/changes/conversion-lifecycle.md`.
+Agent 1 statement Part A and its continuation have been reviewed and integrated
+with coordinator fixes. See `docs/changes/statements-part-a.md`. Hindi visual
+layout inspection remains pending; native PDF generation succeeds in Docker.
 
 ## Implemented
 
@@ -32,6 +39,16 @@ earlier configuration-only milestone.
 - Supporting work: twelve-item live API checklist, 60 bilingual situation cards, user-test template, decisions and Windows troubleshooting.
 
 ## Verification
+
+- **543 backend tests pass**, five Windows symlink skips, after statement backend
+  integration. Native offline Docker rendered two synthetic specimens. Hindi
+  layout visual review and worker PDF flows remain Part B. See
+  `docs/changes/statements-part-a.md`; earlier pending Part A notes are superseded.
+
+- **524 backend tests pass**, five Windows symlink cases skipped, after audio
+  conversion lifecycle cleanup. Eight new focused cases use process doubles;
+  no actual ffmpeg codec, browser or live speech checks were performed in this
+  task. Ruff passes; existing TestClient warning remains.
 
 - **516 backend tests pass**, five Windows symlink cases skipped, after complete
   staged warning integration. Four focused browser checks pass on desktop and
@@ -89,7 +106,9 @@ follow-up packet predates them; do not overwrite them with older replacements.
 2. External Agent 1 Round 2 Part 1 is integrated with coordinator fixes and passing tests. See `docs/changes/employer-resolution.md`; preserve its actual source rather than the original proposed signatures.
 3. Corrected Part 2 is integrated with coordinator fixes and verified: G3/G6 stages, exact acknowledgement-source binding and strict policy settings. Initial triage remains historical. G2 remains optional separate work and is rejected by configuration. Next external task: `Agent1/Statements/PART_A_UPLOAD.md`; Part B must be refreshed after A.
 4. Per-recording application retries are persistently capped (default two), with a profile-wide IST daily retry allowance (default 20). A global time-window rate limit remains; the existing global HTTP-attempt cap still bounds spending. Generated TTS cache retention and process-lock lifecycle cleanup are implemented, alongside original/converted recording retention. Use one worker until shared locking exists. Tighten upload limits at the deployment proxy too.
-5. Statement PDF plus Devanagari rendering check; complaint draft only after human authority review. No PDF endpoint is implemented yet. Substantial external Agent 1 statement assignments are prepared in `docs/agents/AGENT1_STATEMENTS_PART_A.md` and `AGENT1_STATEMENTS_PART_B.md`; send sequentially after the current financial-safety work, with refreshed source snapshots.
+5. Statement PDF endpoint is implemented. Next: Part B worker controls,
+   download/share and visual Devanagari checks. Complaint draft requires human
+   authority review. Send `Agent1/Statements/PART_B_UPLOAD.md` now.
 6. Self-host a Devanagari font subset, final PWA install icons/Android install check, spoken onboarding/voice selection, replay/autoplay and voice-confirm checks on real devices. Unsupported-browser/mic error text exists; numeric fallback is pending.
 7. Expand evaluation to telephone-band/speakerphone variants and configuration comparisons; collect real metrics and build the full acceptance matrix. Initial harness evaluates independent utterances, not multi-turn conversations.
 8. HTTPS hosting, access-code protection and physical-phone/4G validation. No external service has been deployed or published.

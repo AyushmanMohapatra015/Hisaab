@@ -37,6 +37,17 @@ from app.nlu import templates_hi as phrases
 from app.nlu.grounding import source_time
 from app.nlu.normalize import normalize
 from app.nlu.parse import ParseResult, fill_field, parse
+from app.pdf.statement import (
+    MAX_STATEMENT_PDF_BYTES,
+    StatementForbiddenResourceError,
+    StatementLimitError,
+    StatementNotFoundError,
+    StatementRenderUnavailableError,
+    StatementValidationError,
+    WeasyPrintRenderer,
+    render_statement_html,
+    safe_statement_filename,
+)
 
 
 def create_app(settings: Settings | None = None):
@@ -49,6 +60,9 @@ def create_app(settings: Settings | None = None):
         app.state.signer = MediaSigner(cfg.data_dir)
         app.state.budget = CallBudget(cfg.data_dir / "usage.db", cfg.credit_call_budget)
         app.state.locks = ProfileLocks()
+        if not hasattr(app.state, "pdf_renderer"):
+            app.state.pdf_renderer = WeasyPrintRenderer()
+        app.state.pdf_slots = asyncio.Semaphore(1)
 
         async def sweep_audio():
             try:
@@ -595,6 +609,52 @@ def create_app(settings: Settings | None = None):
                 employers = [e for e in employers if e["id"] == employer_id]
             return await answer_balance(identity, employers)
 
+    @app.get("/api/statement.pdf")
+    async def statement_pdf(employer_id: str = "", month: str = "", identity=Depends(worker)):
+        async with lock(identity):
+            if app.state.pdf_slots.locked():
+                raise HTTPException(503, "pdf_renderer_busy")
+            try:
+                snapshot = app.state.ledger.statement_snapshot(identity, employer_id, month)
+                html_doc = render_statement_html(snapshot)
+                await app.state.pdf_slots.acquire()
+                task = asyncio.create_task(asyncio.to_thread(app.state.pdf_renderer.render_pdf, html_doc))
+
+                def finished(job):
+                    app.state.pdf_slots.release()
+                    if not job.cancelled():
+                        job.exception()  # Consume failures after a timed-out or cancelled request.
+
+                task.add_done_callback(finished)
+                try:
+                    pdf = await asyncio.wait_for(asyncio.shield(task), timeout=20)
+                except TimeoutError:
+                    raise HTTPException(503, "pdf_renderer_timeout") from None
+                if not isinstance(pdf, bytes) or not pdf.startswith(b"%PDF-"):
+                    raise StatementRenderUnavailableError("pdf_renderer_unavailable")
+                if len(pdf) > MAX_STATEMENT_PDF_BYTES:
+                    raise StatementLimitError("statement_size_limit_exceeded")
+            except StatementValidationError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            except StatementNotFoundError as exc:
+                raise HTTPException(404, "employer_not_found") from exc
+            except StatementLimitError as exc:
+                raise HTTPException(413, str(exc)) from exc
+            except (StatementRenderUnavailableError, StatementForbiddenResourceError):
+                raise HTTPException(503, "pdf_renderer_unavailable") from None
+            return Response(
+                content=pdf,
+                media_type="application/pdf",
+                headers={
+                    "Content-Disposition": (
+                        f'attachment; filename="{safe_statement_filename(employer_id, month)}"'
+                    ),
+                    "Cache-Control": "private, no-store",
+                    "X-Content-Type-Options": "nosniff",
+                    "Referrer-Policy": "no-referrer",
+                },
+            )
+
     @app.post("/api/entries/{entry_id}/void")
     async def void(entry_id: str, identity=Depends(worker)):
         async with lock(identity):
@@ -655,7 +715,7 @@ def create_app(settings: Settings | None = None):
     async def private_responses(request: Request, call_next):
         response = await call_next(request)
         if request.url.path.startswith(("/api/", "/media/")):
-            response.headers["Cache-Control"] = "no-store"
+            response.headers.setdefault("Cache-Control", "no-store")
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         return response

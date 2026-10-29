@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8" />
+  <title>हिसाब की पर्ची — $period_label_hi</title>
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 16mm 14mm 20mm 14mm;
+      @bottom-right {
+        content: "पृष्ठ " counter(page) " / " counter(pages);
+        font-family: "Noto Sans Devanagari", "Nirmala UI", sans-serif;
+        font-size: 9pt;
+        color: #4a5568;
+      }
+      @bottom-left {
+        content: "हिसाब की पर्ची · सहायक रिकॉर्ड";
+        font-family: "Noto Sans Devanagari", "Nirmala UI", sans-serif;
+        font-size: 9pt;
+        color: #4a5568;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: "Noto Sans Devanagari", "Nirmala UI", sans-serif;
+      font-size: 10.5pt;
+      line-height: 1.5;
+      color: #142d4b;
+      background: #ffffff;
+    }
+
+    .header-box {
+      border-bottom: 2px solid #142d4b;
+      padding-bottom: 8pt;
+      margin-bottom: 12pt;
+    }
+
+    .title-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 20pt;
+      font-weight: 700;
+      color: #142d4b;
+    }
+
+    .subtitle {
+      font-size: 9.5pt;
+      color: #4a5568;
+      margin-top: 2pt;
+    }
+
+    .meta-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 12pt;
+    }
+
+    .meta-table td {
+      padding: 4pt 6pt;
+      vertical-align: top;
+      border: 1px solid #cbd5e0;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    .meta-label {
+      font-weight: 700;
+      color: #2d3748;
+      width: 22%;
+      background: #f7fafc;
+    }
+
+    .meta-value {
+      width: 28%;
+      color: #142d4b;
+    }
+
+    .summary-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 14pt;
+    }
+
+    .summary-table th,
+    .summary-table td {
+      border: 1px solid #142d4b;
+      padding: 6pt 8pt;
+      text-align: right;
+    }
+
+    .summary-table th {
+      background: #f1f5f9;
+      color: #142d4b;
+      font-size: 9.5pt;
+      font-weight: 700;
+    }
+
+    .summary-table td {
+      font-size: 11pt;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .summary-table td.closing-cell {
+      background: #fff8e6;
+      color: #142d4b;
+      font-size: 12pt;
+    }
+
+    .entries-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 14pt;
+    }
+
+    .entries-table thead {
+      display: table-header-group;
+    }
+
+    .entries-table tfoot {
+      display: table-row-group;
+    }
+
+    .entries-table tr {
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+
+    .entries-table th,
+    .entries-table td {
+      border: 1px solid #cbd5e0;
+      padding: 5pt 6pt;
+      vertical-align: top;
+    }
+
+    .entries-table th {
+      background: #142d4b;
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 9.5pt;
+      text-align: left;
+    }
+
+    .entries-table th.num,
+    .entries-table td.num {
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    .entries-table td.date-col {
+      width: 16%;
+      white-space: nowrap;
+    }
+
+    .entries-table td.kind-col {
+      width: 22%;
+      overflow-wrap: anywhere;
+    }
+
+    .entries-table td.days-col {
+      width: 14%;
+    }
+
+    .entries-table td.rate-col {
+      width: 16%;
+    }
+
+    .entries-table td.earned-col {
+      width: 16%;
+    }
+
+    .entries-table td.received-col {
+      width: 16%;
+    }
+
+    .entries-table tr.totals-row td {
+      border-top: 2px solid #142d4b;
+      background: #f7fafc;
+      font-weight: 700;
+    }
+
+    .empty-box {
+      border: 1px dashed #a0aec0;
+      padding: 12pt;
+      text-align: center;
+      color: #4a5568;
+      margin-bottom: 14pt;
+      background: #f8fafc;
+    }
+
+    .footer-note {
+      border-top: 1px solid #cbd5e0;
+      padding-top: 8pt;
+      font-size: 9pt;
+      color: #4a5568;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+
+    .footer-note p {
+      margin: 2pt 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="header-box">
+    <div class="title-row">
+      <h1>हिसाब की पर्ची</h1>
+      <div class="subtitle">अवधि: $period_label_hi ($period_start से $period_end)</div>
+    </div>
+    <div class="subtitle">मौजूदा सक्रिय रिकॉर्ड से तैयार · बनने का समय (IST): $generated_at_label</div>
+  </div>
+
+  <table class="meta-table">
+    <tr>
+      <td class="meta-label">मालिक / ठेकेदार</td>
+      <td class="meta-value">$employer_name</td>
+      <td class="meta-label">कामगार का नाम</td>
+      <td class="meta-value">$worker_name_display</td>
+    </tr>
+    <tr>
+      <td class="meta-label">महीना</td>
+      <td class="meta-value">$period_label_hi ($month)</td>
+      <td class="meta-label">सहायक अखंडता कोड</td>
+      <td class="meta-value">$integrity_code</td>
+    </tr>
+  </table>
+
+  <table class="summary-table">
+    <thead>
+      <tr>
+        <th>पिछला बाकी (शुरुआती)</th>
+        <th>इस महीने के कुल दिन</th>
+        <th>इस महीने की कुल कमाई</th>
+        <th>इस महीने कुल मिले (पेमेंट + एडवांस)</th>
+        <th>महीने के अंत में कुल बाकी</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td data-testid="opening-balance">$opening_balance_display</td>
+        <td data-testid="period-days">$period_days_display</td>
+        <td data-testid="period-earned">$period_earned_display</td>
+        <td data-testid="period-received">$period_received_display</td>
+        <td class="closing-cell" data-testid="closing-balance">$closing_balance_display</td>
+      </tr>
+    </tbody>
+  </table>
+
+  $entries_section_html
+
+  <div class="footer-note">
+    <p><strong>अस्वीकरण:</strong> यह पर्ची कामगार के अपने रिकॉर्ड से बनाई गई है और आधिकारिक दस्तावेज़ नहीं है।</p>
+    <p>यह वर्तमान सक्रिय (अंतिम पुष्टि किए गए और बिना हटाए गए) हिसाब का स्नैपशॉट है। बाद में कोई एंट्री हटाने (VOID) या जोड़ने पर नई पर्ची का हिसाब बदल सकता है।</p>
+    <p>सहायक अखंडता कोड ($integrity_code) केवल कामगार की अपनी रिकॉर्ड शृंखला की जाँच के लिए है; यह किसी सरकारी या तीसरे पक्ष का प्रमाणन नहीं है।</p>
+  </div>
+</body>
+</html>
