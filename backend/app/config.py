@@ -3,6 +3,14 @@ from pathlib import Path
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.gnani.stt_contract import (
+    ALLOWED_V25_BOOST_SCORES,
+    DEFAULT_STT_MODEL,
+    build_stt_form_data,
+    validate_stt_language,
+    validate_stt_model,
+)
+
 V3_VOICES = frozenset(
     (
         "Avinash Shivani Lakshmi Kalpana Shubham Prakash Devansh Yashraj Chetana Vasudha Riyaa Tarika Harshad"
@@ -15,9 +23,11 @@ class Settings(BaseSettings):
     gnani_mock: bool = True
     gnani_api_key: str = Field(default="", repr=False)
     gnani_base_url: str = "https://api.vachana.ai"
+    stt_model: str = DEFAULT_STT_MODEL
     stt_language: str = "hi-IN"
     stt_dual_pass: bool = False
-    stt_boost_score: float = 1.0
+    stt_boost_score: float | None = 1.0
+    stt_topic: str = ""
     tts_model: str = "timbre-v3.0"
     tts_voice: str = "Shivani"
     tts_language: str = "hi-IN"
@@ -84,8 +94,26 @@ class Settings(BaseSettings):
             raise ValueError("Hisaab requires a Timbre v3.0 voice from the verified catalog")
         if self.tts_container not in {"wav", "mp3"}:
             raise ValueError("TTS_CONTAINER must be wav or mp3")
-        if self.stt_boost_score not in {0, 0.5, 1, 1.5, 2}:
-            raise ValueError("Unsupported STT_BOOST_SCORE")
+        self.stt_model = validate_stt_model(self.stt_model)
+        self.stt_language = validate_stt_language(self.stt_language)
+        boost_explicit = "stt_boost_score" in self.model_fields_set and self.stt_boost_score is not None
+        if self.stt_model == DEFAULT_STT_MODEL:
+            if (
+                self.stt_boost_score is None
+                or isinstance(self.stt_boost_score, bool)
+                or self.stt_boost_score not in ALLOWED_V25_BOOST_SCORES
+            ):
+                raise ValueError("Unsupported STT_BOOST_SCORE")
+        elif boost_explicit:
+            raise ValueError("Prisma v3.0 ignores bias_score; do not set STT_BOOST_SCORE with prisma-v3.0")
+        build_stt_form_data(
+            model=self.stt_model,
+            language_code=self.stt_language,
+            mode="verbatim",
+            boost_score=self.stt_boost_score if self.stt_model == DEFAULT_STT_MODEL else None,
+            boost_score_explicit=boost_explicit,
+            topic=self.stt_topic,
+        )
         if not self.gnani_mock and not self.gnani_api_key:
             raise ValueError("GNANI_API_KEY is required in live mode")
         if self.stt_dual_pass:

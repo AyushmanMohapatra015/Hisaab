@@ -163,3 +163,5 @@ coordinator's corrections/verification are retained; see the integration review.
 Agent 1's response has been triaged in `docs/agents/AGENT1_RESPONSE_TRIAGE.md`;
 its proposed replacements have not been applied wholesale. No public deployment,
 post or challenge submission has been made.
+
+2026-10-29: Speech Part A integrated with coordinator fixes: corrected proposal syntax, aligned topic/previous-text limits with official REST documentation, retained Prisma v2.5 default and explicit v3.0 opt-in. Added response-model provenance and mismatch rejection, model/context-isolated evaluation caches and run accounting. 31 focused offline tests pass. No live calls; real speech quality remains unmeasured. Part B source packet must be refreshed before handoff.

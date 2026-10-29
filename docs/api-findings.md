@@ -7,9 +7,13 @@ Re-read the [official REST page](https://docs.gnani.ai/api/STT/speech-to-text).
 topic and additional language/output options. bias_score applies only to v2.5;
 itn_native_numerals has no effect on v3.0. Existing explicit verbatim mode should
 be retained in any comparison because the numeric parser expects spoken forms.
-No switch implemented. Compare exact amounts/employers, failures, end-to-end
-latency and measured credit usage on the same consented clean/noisy recordings
-before selecting a new default. No live calls or measured model-quality results.
+Explicit model selection and provenance are now implemented in `backend/app/gnani/stt_contract.py`,
+`backend/app/gnani/stt.py` and `eval/run_eval.py`:
+- `STT_MODEL` is strictly allowlisted to `prisma-v2.5` (default) and `prisma-v3.0` (opt-in experimental).
+- Outbound `prisma-v2.5` omits `model`, sets `language_code="hi-IN"`, `format="verbatim"`, `itn_native_numerals="false"`, and sends single-word `bias_list` + `bias_score` when employers and boost score are present.
+- Outbound `prisma-v3.0` sends `model="prisma-v3.0"`, `language_code="hi-IN"`, explicit `format="verbatim"` (because v3.0 defaults `hi-IN` without `format` to `transcribe` digits), `keyterms` (JSON array up to 200 items), and optional `topic`/`speaker_names`/`previous_text`, while rejecting explicit `bias_score` configuration and omitting `itn_native_numerals`.
+- `Transcript` records `requested_model`, `observed_model`, and `model_provenance` (`mock_unverified`, `unknown_response_model`, or `verified_match`). Mismatched response `model` raises `SpeechError("stt_model_mismatch")`.
+- Measured behaviour: **No live API calls have been made.** Offline contract and evaluation tests are UNRUN/synthetic only.
 
 ## Documentation refresh — 2026-10-29
 
