@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "missing-fixture",
+  "reference_time": "2026-10-28T12:00:00+05:30",
+  "actions": [
+    {
+      "id": "profile-worker",
+      "action": "profile",
+      "actor": "worker",
+      "expect": {
+        "status": 201,
+        "entries": 0,
+        "balances": {}
+      }
+    },
+    {
+      "id": "missing",
+      "action": "say",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 0,
+        "state": "ERROR",
+        "balances": {}
+      },
+      "text": "कोई बात",
+      "missing_fixture": true
+    }
+  ]
+}

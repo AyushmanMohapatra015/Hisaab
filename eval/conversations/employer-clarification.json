@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "employer-clarification",
+  "reference_time": "2026-10-28T12:00:00+05:30",
+  "actions": [
+    {
+      "id": "profile-worker",
+      "action": "profile",
+      "actor": "worker",
+      "expect": {
+        "status": 201,
+        "entries": 0,
+        "balances": {}
+      }
+    },
+    {
+      "id": "partial",
+      "action": "say",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 0,
+        "state": "NEEDS_CLARIFICATION"
+      },
+      "text": "आज काम किया पाँच सौ दिहाड़ी"
+    },
+    {
+      "id": "rate",
+      "action": "say",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 0,
+        "state": "AWAITING_CONFIRM",
+        "stage": "IDENTITY"
+      },
+      "text": "शर्मा जी"
+    },
+    {
+      "id": "identity",
+      "action": "confirm",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 0,
+        "state": "AWAITING_CONFIRM",
+        "stage": "FINAL"
+      },
+      "answer": "yes"
+    },
+    {
+      "id": "spoken-yes",
+      "action": "say",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 1,
+        "state": "COMMITTED",
+        "balances": {
+          "शर्मा जी": 500
+        },
+        "roles": [
+          [
+            "STATEMENT",
+            "CLARIFICATION",
+            "CONFIRMATION"
+          ]
+        ]
+      },
+      "text": "हाँ"
+    }
+  ]
+}

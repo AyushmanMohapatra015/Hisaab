@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "identity-no",
+  "reference_time": "2026-10-28T12:00:00+05:30",
+  "actions": [
+    {
+      "id": "profile-worker",
+      "action": "profile",
+      "actor": "worker",
+      "expect": {
+        "status": 201,
+        "entries": 0,
+        "balances": {}
+      }
+    },
+    {
+      "id": "work",
+      "action": "say",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 0,
+        "state": "AWAITING_CONFIRM",
+        "stage": "IDENTITY"
+      },
+      "text": "आज शर्मा जी के यहाँ काम किया पाँच सौ दिहाड़ी"
+    },
+    {
+      "id": "no",
+      "action": "confirm",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 0,
+        "state": "REJECTED",
+        "balances": {}
+      },
+      "answer": "no"
+    }
+  ]
+}

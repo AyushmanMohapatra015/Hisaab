@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "id": "all-four-stages",
+  "reference_time": "2026-10-28T12:00:00+05:30",
+  "actions": [
+    {
+      "id": "profile-worker",
+      "action": "profile",
+      "actor": "worker",
+      "expect": {
+        "status": 201,
+        "entries": 0,
+        "balances": {}
+      }
+    },
+    {
+      "id": "high",
+      "action": "say",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 0,
+        "state": "AWAITING_CONFIRM",
+        "stage": "IDENTITY"
+      },
+      "text": "आज शर्मा जी के यहाँ काम किया पाँच हज़ार दिहाड़ी"
+    },
+    {
+      "id": "identity",
+      "action": "say",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 0,
+        "state": "AWAITING_CONFIRM",
+        "stage": "PLAUSIBILITY"
+      },
+      "text": "हाँ"
+    },
+    {
+      "id": "plausibility",
+      "action": "say",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 0,
+        "state": "AWAITING_CONFIRM",
+        "stage": "FINAL"
+      },
+      "text": "हाँ"
+    },
+    {
+      "id": "commit",
+      "action": "say",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 1,
+        "state": "COMMITTED"
+      },
+      "text": "हाँ"
+    },
+    {
+      "id": "duplicate",
+      "action": "say",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 1,
+        "state": "AWAITING_CONFIRM",
+        "stage": "IDENTITY"
+      },
+      "text": "आज शमा जी के यहाँ काम किया पाँच हज़ार दिहाड़ी"
+    },
+    {
+      "id": "candidate-yes",
+      "actor": "worker",
+      "action": "say",
+      "text": "हाँ",
+      "expect": {
+        "status": 200,
+        "entries": 1,
+        "state": "AWAITING_CONFIRM",
+        "stage": "PLAUSIBILITY"
+      }
+    },
+    {
+      "id": "plausible",
+      "action": "say",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 1,
+        "state": "AWAITING_CONFIRM",
+        "stage": "DUPLICATE"
+      },
+      "text": "हाँ"
+    },
+    {
+      "id": "dup-yes",
+      "action": "say",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 1,
+        "state": "AWAITING_CONFIRM",
+        "stage": "FINAL"
+      },
+      "text": "हाँ"
+    },
+    {
+      "id": "final-yes",
+      "action": "say",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 2,
+        "state": "COMMITTED",
+        "balances": {
+          "शर्मा जी": 10000
+        },
+        "roles": [
+          [
+            "STATEMENT",
+            "IDENTITY_CONFIRMATION",
+            "PLAUSIBILITY_CONFIRMATION",
+            "DUPLICATE_CONFIRMATION",
+            "CONFIRMATION"
+          ],
+          [
+            "STATEMENT",
+            "IDENTITY_CONFIRMATION",
+            "PLAUSIBILITY_CONFIRMATION",
+            "CONFIRMATION"
+          ]
+        ]
+      },
+      "text": "हाँ"
+    }
+  ]
+}

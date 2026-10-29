@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "id": "restart-expiry",
+  "reference_time": "2026-10-28T12:00:00+05:30",
+  "actions": [
+    {
+      "id": "profile-worker",
+      "action": "profile",
+      "actor": "worker",
+      "expect": {
+        "status": 201,
+        "entries": 0,
+        "balances": {}
+      }
+    },
+    {
+      "id": "work",
+      "action": "say",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 0,
+        "state": "AWAITING_CONFIRM",
+        "stage": "IDENTITY"
+      },
+      "text": "आज शर्मा जी के यहाँ काम किया पाँच सौ दिहाड़ी"
+    },
+    {
+      "id": "identity",
+      "action": "confirm",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 0,
+        "state": "AWAITING_CONFIRM",
+        "stage": "FINAL"
+      },
+      "answer": "yes"
+    },
+    {
+      "id": "restart",
+      "action": "restart",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 0
+      }
+    },
+    {
+      "id": "save",
+      "action": "confirm",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 1,
+        "state": "COMMITTED",
+        "balances": {
+          "शर्मा जी": 500
+        }
+      },
+      "answer": "yes"
+    },
+    {
+      "id": "next",
+      "action": "say",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 1,
+        "state": "AWAITING_CONFIRM",
+        "stage": "FINAL"
+      },
+      "text": "आज शर्मा जी के यहाँ काम किया छह सौ दिहाड़ी"
+    },
+    {
+      "id": "expire",
+      "action": "advance",
+      "actor": "worker",
+      "expect": {
+        "status": 200,
+        "entries": 1
+      },
+      "seconds": 301
+    },
+    {
+      "id": "expired",
+      "action": "confirm",
+      "actor": "worker",
+      "expect": {
+        "status": 409,
+        "entries": 1,
+        "balances": {
+          "शर्मा जी": 500
+        }
+      },
+      "answer": "yes"
+    },
+    {
+      "id": "balance-query",
+      "actor": "worker",
+      "action": "say",
+      "text": "शर्मा जी का कितना बाकी है",
+      "expect": {
+        "status": 200,
+        "entries": 1,
+        "state": "ANSWERED",
+        "balances": {
+          "शर्मा जी": 500
+        }
+      }
+    }
+  ]
+}
