@@ -42,3 +42,4 @@
 | 2026-10-29 | Integrate corrected Part 2 pure policy before confirmation-stage adapters | Response contains two versions; isolate financial calculations and test boundaries before accepting audit/source transitions |
 | 2026-10-29 | Keep Evon optional and disabled pending a separate evaluated integration | Current product uses Prisma/Timbre; Evon text-language support alone does not establish Odia speech support |
 | 2026-10-29 | Validate warning policy at Settings startup before integrating stage adapters | Reject boolean/float integer coercion and inconsistent thresholds; configuration acceptance alone does not establish worker-facing gate enforcement |
+| 2026-10-29 | Accept corrected G3/G6 after 516 backend tests and four desktop/phone browser checks | Each risk acknowledgement binds exact sources and rotates the batch; final yes alone writes financial rows; refresh statement Part A from accepted source |

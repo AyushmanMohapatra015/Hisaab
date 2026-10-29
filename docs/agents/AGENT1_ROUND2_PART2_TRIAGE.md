@@ -1,5 +1,9 @@
 # Part 2 response intake — 2026-10-28
 
+**2026-10-29 update:** the corrected follow-up has been integrated with
+coordinator fixes and verified. This document describes the initial rejected
+proposal. Current acceptance evidence: `docs/changes/staged-warnings.md`.
+
 Reviewed `Responses_Agent1/ROUND2_PART2_RESPONSE.txt` against current source.
 Status: **useful implementation proposal; not applied or accepted**. Returned
 code/tests remain UNRUN. No application code or financial records changed in

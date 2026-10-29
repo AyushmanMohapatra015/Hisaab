@@ -237,7 +237,20 @@ def test_large_total_readback_cannot_turn_a_successful_commit_into_conflict(clie
         "/api/utterance", headers=headers, files={"audio": ("large.wav", wav_bytes(), "audio/wav")}
     ).json()
     assert result["state"] == "AWAITING_CONFIRM", result
-    result = acknowledge_identity(client, headers, result)
+    assert result["confirmation_stage"] == "IDENTITY"
+    response = client.post(
+        "/api/confirm", headers=headers, json={"batch_id": result["batch_id"], "answer": "yes"}
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["confirmation_stage"] == "PLAUSIBILITY"
+    assert client.get("/api/ledger", headers=headers).json() == []
+    response = client.post(
+        "/api/confirm", headers=headers, json={"batch_id": result["batch_id"], "answer": "yes"}
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["confirmation_stage"] == "FINAL"
     response = client.post(
         "/api/confirm", headers=headers, json={"batch_id": result["batch_id"], "answer": "yes"}
     )

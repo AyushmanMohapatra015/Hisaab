@@ -1,18 +1,18 @@
 # Hisaab status — 2026-10-29
 
 2026-10-29: received the Part 2 correction response. It contains two implementation
-versions; neither complete replacement has been accepted. Integrated only the
-later pure `ledger/gates.py` policy with 20 coordinator-written passing tests for
-boundaries, aggregate receipts, employer isolation and duplicates. It is not yet
-wired into confirmation stages; G3/G6 remain pending end-to-end integration.
+versions. Integrated the later policy and stage adapters with coordinator fixes,
+strict settings and additional regressions. G3 plausibility and G6 duplicates
+now require separate acknowledgements before the final full-entry confirmation.
+See `docs/changes/staged-warnings.md` for scope and verification.
 Live speech/Evon readiness and human prerequisites are recorded in
 `docs/gnani-live-readiness.md`. No live calls or Evon deployment occurred.
 
 Warning-policy settings now validate before numeric coercion and construct the
-pure GatePolicy; 58 new settings cases pass. Configuration adapters are accepted,
-but ledger/API stage adapters remain pending and do not consume these settings
-yet. See `docs/changes/gate-settings.md`. Statement uploads remain previews until
-the complete safety integration is accepted and their source snapshots refreshed.
+pure GatePolicy; 58 new settings cases pass. The ledger/API adapters consume this
+policy. Statement Part A is ready for a refreshed source upload; Part B remains
+queued until Part A integration. See `docs/changes/gate-settings.md` for the
+earlier configuration-only milestone.
 
 **Current milestone: runnable offline vertical slice with integrated animated landing page and separate worker app. The complete challenge submission and all P0 acceptance criteria are not yet done.**
 
@@ -32,6 +32,11 @@ the complete safety integration is accepted and their source snapshots refreshed
 - Supporting work: twelve-item live API checklist, 60 bilingual situation cards, user-test template, decisions and Windows troubleshooting.
 
 ## Verification
+
+- **516 backend tests pass**, five Windows symlink cases skipped, after complete
+  staged warning integration. Four focused browser checks pass on desktop and
+  phone emulation, including duplicate warning plus separate final confirmation.
+  No live speech calls or physical-device claims. See `docs/changes/staged-warnings.md`.
 
 - **451 backend tests pass**, five Windows symlink cases skipped, after strict
   gate-settings validation (58 added cases). Ruff and whitespace checks pass.
@@ -82,7 +87,7 @@ follow-up packet predates them; do not overwrite them with older replacements.
 
 1. Broaden supported language/conversation coverage. G1 numeric replay, query clarification and multi-recording provenance are implemented. Secondary source metadata is outside the original financial integrity chain; grounding is not a speech-accuracy or database-compromise guarantee.
 2. External Agent 1 Round 2 Part 1 is integrated with coordinator fixes and passing tests. See `docs/changes/employer-resolution.md`; preserve its actual source rather than the original proposed signatures.
-3. Part 2 response received and reviewed; not applied/accepted. Policy/settings, exact acknowledgement-source binding and regression blockers are recorded in `docs/agents/AGENT1_ROUND2_PART2_TRIAGE.md`. Send `Agent1/Round2/PART2_FOLLOWUP_UPLOAD.md` for a complete correction against current source. G3/G6 remain pending; G2 remains optional separate work and is rejected by configuration.
+3. Corrected Part 2 is integrated with coordinator fixes and verified: G3/G6 stages, exact acknowledgement-source binding and strict policy settings. Initial triage remains historical. G2 remains optional separate work and is rejected by configuration. Next external task: `Agent1/Statements/PART_A_UPLOAD.md`; Part B must be refreshed after A.
 4. Per-recording application retries are persistently capped (default two), with a profile-wide IST daily retry allowance (default 20). A global time-window rate limit remains; the existing global HTTP-attempt cap still bounds spending. Generated TTS cache retention and process-lock lifecycle cleanup are implemented, alongside original/converted recording retention. Use one worker until shared locking exists. Tighten upload limits at the deployment proxy too.
 5. Statement PDF plus Devanagari rendering check; complaint draft only after human authority review. No PDF endpoint is implemented yet. Substantial external Agent 1 statement assignments are prepared in `docs/agents/AGENT1_STATEMENTS_PART_A.md` and `AGENT1_STATEMENTS_PART_B.md`; send sequentially after the current financial-safety work, with refreshed source snapshots.
 6. Self-host a Devanagari font subset, final PWA install icons/Android install check, spoken onboarding/voice selection, replay/autoplay and voice-confirm checks on real devices. Unsupported-browser/mic error text exists; numeric fallback is pending.

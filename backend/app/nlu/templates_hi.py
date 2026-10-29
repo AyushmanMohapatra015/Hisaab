@@ -21,6 +21,7 @@ ASK = {
 REPLACED = "पिछला हिसाब अभी नहीं लिखा। नया हिसाब सुनिए। "
 SAFETY = "रकम और दिन ध्यान से सुनिए। पक्का? "
 DUPLICATE = "यह पहले ही लिखा है। फिर से जोड़ूँ? "
+DUPLICATE_QUESTION = "यह पहले ही लिखा है। फिर से जोड़ूँ?"
 UNDO_ASK = "यह एंट्री हटाऊँ? "
 
 
@@ -30,6 +31,37 @@ def employer_question(status, employer):
     if status == "candidate_question":
         return f"{employer} ही?"
     raise ValueError("invalid_identity_question")
+
+
+def plausibility_question(reasons):
+    if not reasons:
+        raise ValueError("invalid_plausibility_question")
+    parts = []
+    for reason in reasons:
+        code = reason.get("code")
+        if code == "rate_out_of_bounds":
+            try:
+                parts.append(f"{to_words(reason['rate_inr'])} रुपये की दिहाड़ी")
+            except ValueError:
+                parts.append("इतनी दिहाड़ी")
+        elif code == "days_out_of_bounds":
+            try:
+                parts.append(f"{to_words(reason['days'])} दिन का काम")
+            except ValueError:
+                parts.append("इतने दिन का काम")
+        elif code == "payment_exceeds_limit":
+            try:
+                parts.append(f"{to_words(reason['amount_inr'])} रुपये की रकम")
+            except ValueError:
+                parts.append("इतनी बड़ी रकम")
+        elif code == "overpayment":
+            try:
+                parts.append(f"बाकी से ज़्यादा {to_words(reason['receipts_inr'])} रुपये मिले")
+            except ValueError:
+                parts.append("बाकी से ज़्यादा रकम")
+    if not parts:
+        raise ValueError("invalid_plausibility_question")
+    return " और ".join(parts) + "? पक्का?"
 
 
 def preview(ops):

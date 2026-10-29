@@ -45,7 +45,7 @@ def create_app(settings: Settings | None = None):
     @asynccontextmanager
     async def lifespan(app):
         cfg.data_dir.mkdir(parents=True, exist_ok=True)
-        app.state.ledger = Ledger(cfg.db_url)
+        app.state.ledger = Ledger(cfg.db_url, gate_policy=cfg.gate_policy())
         app.state.signer = MediaSigner(cfg.data_dir)
         app.state.budget = CallBudget(cfg.data_dir / "usage.db", cfg.credit_call_budget)
         app.state.locks = ProfileLocks()
@@ -140,16 +140,12 @@ def create_app(settings: Settings | None = None):
         if pending["stage"] == "IDENTITY":
             decision = pending["identity_decision"]
             text = phrases.employer_question(decision["status"], decision["employer_name"])
+        elif pending["stage"] == "PLAUSIBILITY":
+            text = phrases.plausibility_question(pending.get("plausibility_reasons") or [])
+        elif pending["stage"] == "DUPLICATE":
+            text = phrases.DUPLICATE_QUESTION
         else:
-            text = ""
-            if any(
-                op["kind"] == "WORK"
-                and (not 100 <= op["rate_inr"] <= 3000 or op["days"] > 31)
-                or op.get("amount_inr", 0) > 100000
-                for op in ops
-            ):
-                text += phrases.SAFETY
-            text += phrases.preview(ops)
+            text = phrases.preview(ops)
         return await reply(
             identity,
             "AWAITING_CONFIRM",

@@ -67,6 +67,11 @@ This makes two STT passes (verbatim and ITN) and one TTS request, each with at m
 
 ## Data and safety
 
+Unusual rates, durations, receipts, overpayments and possible duplicate entries
+require separate acknowledgements before the final readback confirmation.
+Thresholds are configurable in `.env.example` and validated at startup.
+See [staged warnings](docs/changes/staged-warnings.md).
+
 Failed recordings allow at most two application retries by default, persisted across restarts. Set `UTTERANCE_RETRY_LIMIT` to 0–10 to change this. This is separate from provider transport retries and the global HTTP-attempt budget. See [retry limits](docs/changes/retry-limits.md).
 
 `PROFILE_DAILY_RETRY_LIMIT` also caps retries across recordings for one profile per IST day (default 20; zero disables retries). Exhausted requests return 429 before speech processing; the allowance resets at midnight and persists across server restarts.

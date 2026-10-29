@@ -122,7 +122,7 @@ def test_explicit_different_name_never_uses_sole_known_employer(client):
     final = answer(client, first).json()
     assert answer(client, final).json()["state"] == "COMMITTED"
     known = upload(client, "work.wav")
-    assert known["confirmation_stage"] == "FINAL"
+    assert known["confirmation_stage"] == "DUPLICATE"
     other = upload(client, "other.wav")
     assert other["confirmation_stage"] == "IDENTITY"
     assert "गुप्ता" in other["reply_text"]
@@ -130,7 +130,7 @@ def test_explicit_different_name_never_uses_sole_known_employer(client):
     assert answer(client, known).status_code == 409
 
 
-@pytest.mark.parametrize("clip,stage", [("candidate.wav", "IDENTITY"), ("auto.wav", "FINAL")])
+@pytest.mark.parametrize("clip,stage", [("candidate.wav", "IDENTITY"), ("auto.wav", "DUPLICATE")])
 def test_fuzzy_matches_use_canonical_employer_and_required_stage(client, clip, stage):
     ledger = client.app.state.ledger
     worker = ledger.authenticate(client.headers["Authorization"].split()[1])
@@ -147,6 +147,10 @@ def test_fuzzy_matches_use_canonical_employer_and_required_stage(client, clip, s
     if stage == "IDENTITY":
         proposal = answer(client, proposal).json()
         assert len(ledger.entries(worker)) == 1
+    assert proposal["confirmation_stage"] == "DUPLICATE"
+    proposal = answer(client, proposal).json()
+    assert proposal["confirmation_stage"] == "FINAL"
+    assert len(ledger.entries(worker)) == 1
     assert answer(client, proposal).json()["state"] == "COMMITTED"
     assert {entry["employer_id"] for entry in ledger.entries(worker)} == {employer_id}
     assert len(ledger.employers(worker)) == 1

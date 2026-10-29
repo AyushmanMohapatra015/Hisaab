@@ -14,11 +14,24 @@ from app.nlu.grounding import source_time, validate_grounded_operations
 from app.nlu.normalize import normalize
 from app.nlu.parse import fill_field, parse
 
+from .gates import GateEvaluation, GatePolicy, evaluate_gates
 from .hashchain import entry_hash
 from .migrations import migrate_schema
 from .models import audit, conversation, employers, entries, entry_sources, metadata, utterances, workers
-from .provenance import pending_sources, source, source_ids
+from .provenance import STAGE_CONFIRMATION_ORDER, numeric_sources, pending_sources, source, source_ids
 from .validation import validate_operations
+
+VALID_ADD_STAGES = ("IDENTITY", "PLAUSIBILITY", "DUPLICATE", "FINAL")
+STAGE_AUDIT_EVENTS = {
+    "IDENTITY": "IDENTITY_ACKNOWLEDGED",
+    "PLAUSIBILITY": "PLAUSIBILITY_ACKNOWLEDGED",
+    "DUPLICATE": "DUPLICATE_ACKNOWLEDGED",
+}
+STAGE_SOURCE_ROLES = {
+    "IDENTITY": "IDENTITY_CONFIRMATION",
+    "PLAUSIBILITY": "PLAUSIBILITY_CONFIRMATION",
+    "DUPLICATE": "DUPLICATE_CONFIRMATION",
+}
 
 
 def now():
@@ -30,7 +43,10 @@ def uid():
 
 
 class Ledger:
-    def __init__(self, db_url: str):
+    def __init__(self, db_url: str, *, gate_policy: GatePolicy | None = None):
+        self.gate_policy = gate_policy if gate_policy is not None else GatePolicy()
+        if not isinstance(self.gate_policy, GatePolicy):
+            raise ValueError("invalid_gate_policy")
         if db_url.startswith("sqlite:///") and not db_url.endswith(":memory:"):
             Path(db_url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
         self.engine = create_engine(db_url, connect_args={"check_same_thread": False, "timeout": 15})
@@ -137,8 +153,60 @@ class Ledger:
         with self.transaction() as conn:
             self._state(conn, worker, state, payload)
 
+    def _evaluate_batch_gates(
+        self, conn, worker, validated_ops, decision, current_time: datetime
+    ) -> GateEvaluation:
+        active = self._active(conn, worker)
+        balances: dict[str, int] = {}
+        emp_ids_by_norm: dict[str, str | None] = {}
+        for emp in conn.execute(select(employers).where(employers.c.worker_id == worker)).mappings():
+            rows = [r for r in active if r["employer_id"] == emp["id"]]
+            earned = sum(r["amount_inr"] for r in rows if r["kind"] == "WORK")
+            received = sum(r["amount_inr"] for r in rows if r["kind"] in {"PAYMENT", "ADVANCE"})
+            bal = earned - received
+            balances[emp["id"]] = bal
+            balances[emp["name_norm"]] = bal
+            balances[emp["name"]] = bal
+            emp_ids_by_norm[emp["name_norm"]] = emp["id"]
+
+        distinct_norms = {normalize(op.employer) for op in validated_ops}
+        single_employer_id: str | None = None
+        if decision is not None:
+            if len(distinct_norms) > 1:
+                raise ValueError("multiple_employers_in_speech_batch")
+            single_employer_id = decision.employer_id
+            for norm_emp in distinct_norms:
+                emp_ids_by_norm[norm_emp] = decision.employer_id
+        elif len(distinct_norms) == 1:
+            only_norm = next(iter(distinct_norms))
+            single_employer_id = emp_ids_by_norm.get(only_norm)
+
+        return evaluate_gates(
+            validated_ops,
+            policy=self.gate_policy,
+            employer_id=single_employer_id,
+            employer_ids_by_norm=emp_ids_by_norm,
+            employer_balances=balances,
+            active_entries=active,
+            current_time=current_time,
+        )
+
+    @staticmethod
+    def _required_stages(identity: dict | None, evaluation: GateEvaluation, *, is_speech: bool) -> list[str]:
+        stages: list[str] = []
+        if identity and identity.get("status") in {"candidate_question", "new_name_question"}:
+            stages.append("IDENTITY")
+        if is_speech:
+            if evaluation.needs_plausibility:
+                stages.append("PLAUSIBILITY")
+            if evaluation.needs_duplicate:
+                stages.append("DUPLICATE")
+        stages.append("FINAL")
+        return stages
+
     def prepare(self, worker, ops, audio_sha256="", utterance_id=None, *, sources=None):
-        validated = validate_operations(ops, today=now().astimezone(ZoneInfo("Asia/Kolkata")).date())
+        current_time = now().astimezone(ZoneInfo("Asia/Kolkata"))
+        validated = validate_operations(ops, today=current_time.date())
         sources = pending_sources(utterance_id, audio_sha256, sources)
         batch = uid()
         with self.transaction() as conn:
@@ -147,17 +215,17 @@ class Ledger:
                 self._validate_source(conn, worker, item["utterance_id"], item["audio_sha256"])
             pending_ops = [op.pending_dict() for op in validated]
             decision = self._validate_grounding(conn, worker, pending_ops, sources)
-            if any(item["role"] == "IDENTITY_CONFIRMATION" for item in sources):
+            if any(item["role"] not in {"STATEMENT", "CLARIFICATION"} for item in sources):
                 raise ValueError("unexpected_identity_source")
             identity = self._identity_details(decision) if decision is not None else None
             if identity:
                 for op in pending_ops:
                     op["employer"] = identity["employer_name"]
-            stage = (
-                "IDENTITY"
-                if identity and identity["status"] in {"candidate_question", "new_name_question"}
-                else "FINAL"
-            )
+            validated = validate_operations(pending_ops, today=current_time.date())
+            evaluation = self._evaluate_batch_gates(conn, worker, validated, decision, current_time)
+            is_speech = bool(sources)
+            stages = self._required_stages(identity, evaluation, is_speech=is_speech)
+            stage = stages[0]
             self._state(
                 conn,
                 worker,
@@ -169,8 +237,12 @@ class Ledger:
                     audio_sha256=audio_sha256,
                     utterance_id=utterance_id,
                     sources=sources,
-                    input_mode="speech" if sources else "internal",
+                    input_mode="speech" if is_speech else "internal",
                     identity_decision=identity,
+                    plausibility_reasons=list(evaluation.plausibility_reasons) if is_speech else [],
+                    duplicate_reasons=list(evaluation.duplicate_reasons) if is_speech else [],
+                    gate_policy=self.gate_policy.to_dict(),
+                    stage_acks={},
                 ),
             )
         return batch
@@ -199,7 +271,7 @@ class Ledger:
             all_recordings.append(row)
             if item["role"] in {"STATEMENT", "CLARIFICATION"}:
                 recordings.append(row)
-            elif item["role"] == "IDENTITY_CONFIRMATION":
+            elif item["role"] in STAGE_CONFIRMATION_ORDER and item["role"] != "CLARIFICATION":
                 if parse(row["stt_verbatim"] or "").intent != "CONFIRM_YES":
                     raise ValueError("invalid_identity_confirmation")
             else:
@@ -253,6 +325,186 @@ class Ledger:
             input_mode=payload["input_mode"],
         )
 
+    @staticmethod
+    def _stage_binding(
+        worker,
+        *,
+        stage: str,
+        consumed_batch_id: str,
+        next_batch_id: str,
+        next_stage: str,
+        confirmation_method: str,
+        confirmation_source: dict | None,
+        prior_sources: list[dict],
+        stage_sources: list[dict],
+        payload: dict,
+        stage_reasons,
+    ) -> dict:
+        return dict(
+            worker_id=worker,
+            stage=stage,
+            consumed_batch_id=consumed_batch_id,
+            next_batch_id=next_batch_id,
+            next_stage=next_stage,
+            confirmation_method=confirmation_method,
+            confirmation_source=confirmation_source,
+            prior_sources=prior_sources,
+            stage_sources=stage_sources,
+            numeric_sources=numeric_sources(stage_sources),
+            ops=payload["ops"],
+            identity_decision=payload.get("identity_decision"),
+            input_mode=payload.get("input_mode"),
+            gate_policy=payload.get("gate_policy"),
+            stage_reasons=stage_reasons,
+        )
+
+    def _verify_stage_chain(
+        self,
+        conn,
+        worker,
+        payload: dict,
+        decision,
+        evaluation: GateEvaluation,
+        *,
+        target_stage: str,
+    ):
+        is_speech = payload.get("input_mode") == "speech"
+        if payload.get("gate_policy") != self.gate_policy.to_dict():
+            raise ValueError("gate_policy_changed")
+        identity = payload.get("identity_decision")
+        required_now = self._required_stages(identity, evaluation, is_speech=is_speech)
+        stage_acks = payload.get("stage_acks")
+        if stage_acks is None:
+            legacy_id = payload.get("identity_ack_id")
+            stage_acks = {"IDENTITY": legacy_id} if type(legacy_id) is int else {}
+        if type(stage_acks) is not dict:
+            raise ValueError("invalid_stage_acknowledgements")
+
+        if not is_speech:
+            if stage_acks or payload.get("identity_ack_id") is not None:
+                raise ValueError("unexpected_stage_acknowledgement")
+            return
+
+        order_index = {name: idx for idx, name in enumerate(VALID_ADD_STAGES)}
+        if target_stage not in order_index:
+            raise ValueError("invalid_confirmation_stage")
+        target_idx = order_index[target_stage]
+
+        for req_stage in required_now:
+            if order_index[req_stage] < target_idx and req_stage not in stage_acks:
+                if req_stage == "IDENTITY":
+                    raise ValueError("identity_acknowledgement_required")
+                if req_stage == "PLAUSIBILITY":
+                    raise ValueError("plausibility_acknowledgement_required")
+                raise ValueError("duplicate_acknowledgement_required")
+
+        ordered_acked = sorted(
+            stage_acks.keys(),
+            key=lambda s: order_index.get(s, 999),
+        )
+        if any(s not in STAGE_AUDIT_EVENTS or order_index[s] >= target_idx for s in ordered_acked):
+            raise ValueError("invalid_stage_acknowledgements")
+
+        all_sources = payload["sources"]
+        num_sources = numeric_sources(all_sources)
+
+        records = []
+        for ack_stage in ordered_acked:
+            ack_id = stage_acks[ack_stage]
+            if ack_stage == "IDENTITY" and payload.get("identity_ack_id") != ack_id:
+                raise ValueError("invalid_identity_acknowledgement")
+            if type(ack_id) is not int:
+                raise ValueError("invalid_stage_acknowledgements")
+            row = conn.execute(
+                select(audit.c.detail_json).where(
+                    audit.c.id == ack_id,
+                    audit.c.worker_id == worker,
+                    audit.c.event == STAGE_AUDIT_EVENTS[ack_stage],
+                )
+            ).first()
+            if row is None:
+                raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement")
+            try:
+                detail = json.loads(row.detail_json)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement") from exc
+            if type(detail) is not dict:
+                raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement")
+            records.append((ack_stage, detail))
+
+        expected_sources = list(num_sources)
+        for idx, (ack_stage, detail) in enumerate(records):
+            # Legacy Part 1 _identity_binding compatibility (when only IDENTITY -> FINAL occurred)
+            if ack_stage == "IDENTITY" and "final_batch_id" in detail and "stage" not in detail:
+                if len(records) == 1 and target_stage == "FINAL":
+                    if detail != self._identity_binding(worker, payload):
+                        raise ValueError("invalid_identity_acknowledgement")
+                    expected_sources = list(detail.get("sources") or [])
+                    continue
+                raise ValueError("invalid_identity_acknowledgement")
+
+            expected_next_stage = records[idx + 1][0] if idx + 1 < len(records) else target_stage
+            expected_next_batch = (
+                records[idx + 1][1].get("consumed_batch_id")
+                if idx + 1 < len(records)
+                else payload.get("batch_id")
+            )
+            method = detail.get("confirmation_method")
+            conf_src = detail.get("confirmation_source")
+            prior_srcs = detail.get("prior_sources")
+            stage_srcs = detail.get("stage_sources")
+            role_for_stage = STAGE_SOURCE_ROLES[ack_stage]
+
+            if method == "button":
+                if conf_src is not None or stage_srcs != expected_sources:
+                    raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement")
+            elif method == "voice":
+                if (
+                    type(conf_src) is not dict
+                    or set(conf_src) != {"utterance_id", "audio_sha256", "role"}
+                    or conf_src.get("role") != role_for_stage
+                    or stage_srcs != [*expected_sources, conf_src]
+                ):
+                    raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement")
+            else:
+                raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement")
+
+            if (
+                detail.get("worker_id") != worker
+                or detail.get("stage") != ack_stage
+                or detail.get("next_stage") != expected_next_stage
+                or detail.get("next_batch_id") != expected_next_batch
+                or prior_srcs != expected_sources
+                or detail.get("numeric_sources") != num_sources
+                or detail.get("ops") != payload.get("ops")
+                or detail.get("identity_decision") != identity
+                or detail.get("input_mode") != payload.get("input_mode")
+                or detail.get("gate_policy") != self.gate_policy.to_dict()
+            ):
+                raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement")
+
+            if ack_stage == "IDENTITY":
+                if (
+                    detail.get("consumed_batch_id") != payload.get("identity_batch_id")
+                    or detail.get("stage_reasons") != identity
+                ):
+                    raise ValueError("invalid_identity_acknowledgement")
+            elif ack_stage == "PLAUSIBILITY":
+                if detail.get("stage_reasons") != list(evaluation.plausibility_reasons):
+                    raise ValueError("plausibility_risk_changed")
+            elif ack_stage == "DUPLICATE":
+                ack_dups = detail.get("stage_reasons")
+                if not isinstance(ack_dups, list) or not ack_dups:
+                    raise ValueError("invalid_duplicate_acknowledgement")
+                if evaluation.needs_duplicate and ack_dups != list(evaluation.duplicate_reasons):
+                    raise ValueError("duplicate_risk_changed")
+
+            expected_sources = list(stage_srcs)
+
+        # Exact tail equality: no unrecorded stage clip can exist in payload["sources"]
+        if all_sources != expected_sources:
+            raise ValueError("unacked_stage_confirmation_source")
+
     def _check_identity(self, conn, worker, payload, decision, *, require_acceptance):
         expected = self._identity_details(decision) if decision is not None else None
         if payload.get("identity_decision") != expected:
@@ -288,16 +540,6 @@ class Ledger:
             identity_id = payload.get("identity_ack_id")
             if type(identity_id) is not int:
                 raise ValueError("identity_acknowledgement_required")
-            accepted = conn.execute(
-                select(audit.c.detail_json).where(
-                    audit.c.id == identity_id,
-                    audit.c.worker_id == worker,
-                    audit.c.event == "IDENTITY_ACKNOWLEDGED",
-                )
-            ).first()
-            expected_binding = self._identity_binding(worker, payload)
-            if accepted is None or json.loads(accepted.detail_json) != expected_binding:
-                raise ValueError("invalid_identity_acknowledgement")
 
     def _validate_source(self, conn, worker, utterance_id, audio_sha256):
         if type(audio_sha256) is not str:
@@ -413,50 +655,111 @@ class Ledger:
                 if confirmation["utterance_id"] in source_ids(payload):
                     raise ValueError("reused_confirmation_source")
             if state["state"] == "AWAITING_CONFIRM" and answer:
-                if type(payload.get("stage")) is not str or payload["stage"] not in {"IDENTITY", "FINAL"}:
+                current_stage = payload.get("stage")
+                if type(current_stage) is not str or current_stage not in VALID_ADD_STAGES:
                     raise ValueError("invalid_confirmation_stage")
-                if payload["stage"] == "IDENTITY":
+                if current_stage != "FINAL":
                     sources = pending_sources(
                         payload.get("utterance_id"), payload.get("audio_sha256", ""), payload.get("sources")
                     )
+                    prior_sources = [dict(item) for item in sources]
                     if payload.get("input_mode") != "speech" or not sources:
                         raise ValueError("invalid_pending_input_mode")
-                    if any(item["role"] == "IDENTITY_CONFIRMATION" for item in sources):
+                    role_for_stage = STAGE_SOURCE_ROLES[current_stage]
+                    if any(item["role"] == role_for_stage for item in sources):
                         raise ValueError("unexpected_identity_source")
-                    validated = validate_operations(
-                        payload.get("ops"), today=now().astimezone(ZoneInfo("Asia/Kolkata")).date()
-                    )
+                    current_time = now().astimezone(ZoneInfo("Asia/Kolkata"))
+                    validated = validate_operations(payload.get("ops"), today=current_time.date())
                     decision = self._validate_grounding(
                         conn, worker, [op.pending_dict() for op in validated], sources
                     )
-                    self._check_identity(conn, worker, payload, decision, require_acceptance=False)
-                    if decision.status not in {"candidate_question", "new_name_question"}:
-                        raise ValueError("invalid_identity_stage")
+                    self._check_identity(
+                        conn,
+                        worker,
+                        payload,
+                        decision,
+                        require_acceptance=current_stage != "IDENTITY",
+                    )
+                    evaluation = self._evaluate_batch_gates(conn, worker, validated, decision, current_time)
+                    self._verify_stage_chain(
+                        conn, worker, payload, decision, evaluation, target_stage=current_stage
+                    )
+                    if current_stage == "IDENTITY":
+                        if decision.status not in {"candidate_question", "new_name_question"}:
+                            raise ValueError("invalid_identity_stage")
+                        stage_reasons = payload.get("identity_decision")
+                    elif current_stage == "PLAUSIBILITY":
+                        if not evaluation.needs_plausibility or payload.get("plausibility_reasons") != list(
+                            evaluation.plausibility_reasons
+                        ):
+                            raise ValueError("invalid_plausibility_stage")
+                        stage_reasons = list(evaluation.plausibility_reasons)
+                    else:
+                        if not evaluation.needs_duplicate or payload.get("duplicate_reasons") != list(
+                            evaluation.duplicate_reasons
+                        ):
+                            raise ValueError("invalid_duplicate_stage")
+                        stage_reasons = list(evaluation.duplicate_reasons)
+
+                    stage_conf_source = None
                     if confirmation:
-                        sources.append(
-                            source(
-                                confirmation["utterance_id"],
-                                confirmation["audio_sha256"],
-                                "IDENTITY_CONFIRMATION",
-                            )
+                        stage_conf_source = source(
+                            confirmation["utterance_id"],
+                            confirmation["audio_sha256"],
+                            role_for_stage,
                         )
-                        # Revalidate the full chronology and positive identity transcript.
+                        sources.append(stage_conf_source)
+                        # Revalidate the full chronology and positive transcript.
                         self._validate_grounding(
                             conn, worker, [op.pending_dict() for op in validated], sources
                         )
+                    required_stages = self._required_stages(
+                        payload.get("identity_decision"), evaluation, is_speech=True
+                    )
+                    stage_acks = dict(payload.get("stage_acks") or {})
+                    if current_stage == "IDENTITY" and payload.get("identity_ack_id") is not None:
+                        stage_acks.setdefault("IDENTITY", payload["identity_ack_id"])
+                    next_stage = next(
+                        s for s in required_stages if s != current_stage and s not in stage_acks
+                    )
+                    next_batch = uid()
                     successor = dict(payload)
-                    successor.update(stage="FINAL", batch_id=uid(), identity_batch_id=batch, sources=sources)
+                    successor.update(
+                        stage=next_stage,
+                        batch_id=next_batch,
+                        sources=sources,
+                        plausibility_reasons=list(evaluation.plausibility_reasons),
+                        duplicate_reasons=list(evaluation.duplicate_reasons),
+                        gate_policy=self.gate_policy.to_dict(),
+                    )
+                    if current_stage == "IDENTITY":
+                        successor["identity_batch_id"] = batch
+                    binding = self._stage_binding(
+                        worker,
+                        stage=current_stage,
+                        consumed_batch_id=batch,
+                        next_batch_id=next_batch,
+                        next_stage=next_stage,
+                        confirmation_method="voice" if stage_conf_source is not None else "button",
+                        confirmation_source=stage_conf_source,
+                        prior_sources=prior_sources,
+                        stage_sources=sources,
+                        payload=successor,
+                        stage_reasons=stage_reasons,
+                    )
                     accepted = conn.execute(
                         insert(audit).values(
                             worker_id=worker,
-                            event="IDENTITY_ACKNOWLEDGED",
-                            detail_json=json.dumps(
-                                self._identity_binding(worker, successor), ensure_ascii=False
-                            ),
+                            event=STAGE_AUDIT_EVENTS[current_stage],
+                            detail_json=json.dumps(binding, ensure_ascii=False),
                             created_at=now().isoformat(),
                         )
                     )
-                    successor["identity_ack_id"] = accepted.inserted_primary_key[0]
+                    ack_row_id = accepted.inserted_primary_key[0]
+                    stage_acks[current_stage] = ack_row_id
+                    successor["stage_acks"] = stage_acks
+                    if current_stage == "IDENTITY":
+                        successor["identity_ack_id"] = ack_row_id
                     self._state(conn, worker, "AWAITING_CONFIRM", successor)
                     self._mark_sources(conn, worker, source_ids(successor), "AWAITING_CONFIRM")
                     return
@@ -493,15 +796,20 @@ class Ledger:
                 else:
                     if "target" in payload or not {"ops", "audio_sha256", "utterance_id"} <= payload.keys():
                         raise ValueError("invalid_pending_batch")
-                    validated = validate_operations(
-                        payload.get("ops"), today=now().astimezone(ZoneInfo("Asia/Kolkata")).date()
-                    )
+                    if payload.get("stage") != "FINAL":
+                        raise ValueError("invalid_confirmation_stage")
+                    current_time = now().astimezone(ZoneInfo("Asia/Kolkata"))
+                    validated = validate_operations(payload.get("ops"), today=current_time.date())
                     if payload.get("input_mode") != ("speech" if numeric_sources else "internal"):
                         raise ValueError("invalid_pending_input_mode")
                     decision = self._validate_grounding(
                         conn, worker, [op.pending_dict() for op in validated], numeric_sources
                     )
                     self._check_identity(conn, worker, payload, decision, require_acceptance=True)
+                    evaluation = self._evaluate_batch_gates(conn, worker, validated, decision, current_time)
+                    self._verify_stage_chain(
+                        conn, worker, payload, decision, evaluation, target_stage="FINAL"
+                    )
                     self._validate_source(
                         conn, worker, payload.get("utterance_id"), payload.get("audio_sha256", "")
                     )
