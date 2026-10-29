@@ -1,4 +1,12 @@
-# Hisaab status — 2026-10-28
+# Hisaab status — 2026-10-29
+
+2026-10-29: received the Part 2 correction response. It contains two implementation
+versions; neither complete replacement has been accepted. Integrated only the
+later pure `ledger/gates.py` policy with 20 coordinator-written passing tests for
+boundaries, aggregate receipts, employer isolation and duplicates. It is not yet
+wired into confirmation stages; G3/G6 remain pending end-to-end integration.
+Live speech/Evon readiness and human prerequisites are recorded in
+`docs/gnani-live-readiness.md`. No live calls or Evon deployment occurred.
 
 **Current milestone: runnable offline vertical slice with integrated animated landing page and separate worker app. The complete challenge submission and all P0 acceptance criteria are not yet done.**
 
@@ -18,6 +26,12 @@
 - Supporting work: twelve-item live API checklist, 60 bilingual situation cards, user-test template, decisions and Windows troubleshooting.
 
 ## Verification
+
+- **2026-10-29: 393 backend tests pass**, five Windows symlink cases skipped;
+  Ruff and whitespace checks pass. This includes 20 new pure gate-policy cases.
+  The first broad run could not access Windows' default pytest temp directory;
+  rerunning with a fresh workspace-local `--basetemp` passed. No browser rerun,
+  live provider calls or staged G3/G6 acceptance is claimed.
 
 - **373 backend tests pass**, five Windows symlink cases skipped, after the profile-wide daily retry allowance. The new regression verifies cross-recording limits, profile isolation, restart, exact IST midnight reset, no provider processing on rejection and reservation-data purge. Ruff passes; no new browser checks or live calls.
 

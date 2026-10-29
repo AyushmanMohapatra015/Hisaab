@@ -1,0 +1,4163 @@
+## 1. Refreshed Snapshot Acknowledgement
+
+* **Git Base & Snapshot Fingerprint:** `5cafb1812deac2a9bc9c66ad41c94b3aa5880e06`, snapshot fingerprint `b6bd09028cdbd03c285656b1c4902da1bf3d9ea6fd0fd0ff711dafb987f51b18`.
+
+
+* **Part 1 Acceptance & Retry-Limit Integration Status:** Part 1 (`backend/app/nlu/employers.py` and identity consent stage) and persistent recording retry limits (`UTTERANCE_RETRY_LIMIT`, `utterances.retry_count` column/migration, conditional SQLite retry reservation in `/api/utterance/{utterance_id}/retry`, and `backend/tests/test_retry_limits.py`) are integrated and verified in the attached 51-file snapshot (372 backend tests passing).
+
+
+* **Supplied File Hashes Used:** All 51 files in `PART2_FOLLOWUP_UPLOAD.md` match the snapshot inventory:
+
+
+* `.env.example` (`34c3fb82537d7cc826b9087a10fa5ad2b68360913c9bb5819ce03540ff4a38ea`)
+
+
+* `backend/app/config.py` (`90c6e8e1c64ad2236bda5f93b90f6026d8d9eafe48e69d5e06b197403d48e996`)
+
+
+* `backend/app/ledger/migrations.py` (`48a48f17512471a57acffa05d48bddfb5b61335331e8d1339fffed52108fa531`)
+
+
+* `backend/app/ledger/models.py` (`8d1186ec4b44138c627f93a7189e285ef20ae6ba6e42818b5240525a328cba6a`)
+
+
+* `backend/app/ledger/provenance.py` (`32216fbd3a6a57070582281e367bbb4ade51b82e61b246e5f20e40b65b614795`)
+
+
+* `backend/app/ledger/service.py` (`f65e6746ba81cc212bae177b10bba4295bf596cb3211cdf5e6287a36048fd96e`)
+
+
+* `backend/app/ledger/validation.py` (`777f387b387eeb77d0a46e74ba286204a1304561df4386ea626ea532d092e5e8`)
+
+
+* `backend/app/main.py` (`2251428f265447e507202815b2f5d6effe971f12b7f8e3354669f8caba62911c`)
+
+
+* `backend/app/nlu/templates_hi.py` (`d9ad8a71cdfee24fb7c7a7987f30b7a2bb7254becfc351f6c2fd414b4e172c8c`)
+
+
+* `backend/tests/test_api.py` (`2a48f9cfd88e1c8c25e21b2cd9dbd19d18cb371fae0afe65a708fbec26ca7a0b`)
+
+
+* `backend/tests/test_employer_api.py` (`52cd98facf25ccd78c3b4ec93674d155803bec5dfbbf2ede7e051544e192d50b`)
+
+
+* `backend/tests/test_employer_ledger.py` (`32d31436730f4af318977878985068e53c6d4d27d4ef1270802d501e0d319a35`)
+
+
+* `backend/tests/test_ledger_validation.py` (`e237e5eb4f9ae23c5d9bbe3a6615c8cb64f6b252bc741ea81c709892e2e2fe45`)
+
+
+* `backend/tests/test_retry_limits.py` (`9310fc8778c81ff948c1451befda3cf90acfe47bd1b01aaa197aa80439f35577`)
+
+
+
+
+* **Missing Context:** None.
+
+
+* **Changed and New Paths:**
+* **New module:** `backend/app/ledger/gates.py`
+* **Modified files:**
+* `.env.example`
+* `backend/app/config.py`
+* `backend/app/nlu/templates_hi.py`
+* `backend/app/ledger/provenance.py`
+* `backend/app/ledger/service.py`
+* `backend/app/main.py`
+
+
+* **New test file:** `backend/tests/test_gates.py` (**UNRUN**)
+* **Modified existing test files:** `backend/tests/test_api.py`, `backend/tests/test_employer_api.py`, `backend/tests/test_ledger_validation.py` (**UNRUN**)
+
+
+
+---
+
+## 2. Corrected Binding and Policy Contracts
+
+### 2.1 Blocker 1 Fix: Exact Source Prefix, Extension & Tail Coverage (`_stage_binding` & `_verify_stage_chain`)
+
+* Each transition from stage $S_i \in \{\text{IDENTITY}, \text{PLAUSIBILITY}, \text{DUPLICATE}\}$ to $S_{i+1}$ records an authoritative `audit_log` row (`event=f"{S_i}_ACKNOWLEDGED"`) containing:
+
+
+* `worker_id`, `stage`, `consumed_batch_id`, `next_batch_id`, `next_stage`, `ops`, `numeric_sources`, `identity_decision`, `input_mode`, `gate_policy`, `stage_reasons`.
+* `prior_sources`: the exact `sources` list **before** consuming $S_i$.
+
+
+* `added_source`: `None` when $S_i$ was acknowledged by button (`confirmation_method="button"`), or `{"utterance_id": ..., "audio_sha256": ..., "role": STAGE_SOURCE_ROLES[S_i]}` when acknowledged by voice (`confirmation_method="voice"`).
+
+
+* `confirmation_method`: `"button"` or `"voice"`.
+
+
+* `stage_sources`: must equal `prior_sources + ([added_source] if added_source else [])`.
+
+
+
+
+* **Inductive Chain & Exact Tail Verification in `_verify_stage_chain`:**
+1. Starting from `expected_sources = list(numeric_sources(payload["sources"]))`, for each acknowledged stage $S_i$ in `ordered_acked`:
+* Verify `detail["prior_sources"] == expected_sources`.
+
+
+* If `detail["confirmation_method"] == "button"`, verify `detail["added_source"] is None` and `detail["stage_sources"] == expected_sources`.
+
+
+* If `detail["confirmation_method"] == "voice"`, verify `detail["added_source"]` is a valid source dict with `role == STAGE_SOURCE_ROLES[S_i]`, and `detail["stage_sources"] == [*expected_sources, detail["added_source"]]`.
+
+
+* Advance `expected_sources = list(detail["stage_sources"])`.
+
+
+
+
+2. **Exact Chain-Tail Equality:** After iterating all `ordered_acked` stages, verify `payload["sources"] == expected_sources`.
+
+
+3. **Consequence:** If a stage is button-acknowledged (`added_source=None`) and an attacker or bug appends an owned positive `"हाँ"` clip with role `IDENTITY_CONFIRMATION`, `PLAUSIBILITY_CONFIRMATION`, or `DUPLICATE_CONFIRMATION` to `payload["sources"]`, `payload["sources"] != expected_sources` immediately rejects the batch with `ValueError("unacknowledged_stage_confirmation_source")` before any employer or entry write. Every acknowledgement clip in `payload["sources"]` is covered **exactly once** by its own stage's authoritative audit record.
+
+
+
+
+
+### 2.2 Blocker 2 Fix: Reject Boolean `Settings` Inputs Before Pydantic Coercion
+
+* In `backend/app/config.py`, a `@field_validator(..., mode="before")` on `plausibility_min_rate_inr`, `plausibility_max_rate_inr`, `plausibility_min_days`, `plausibility_max_days`, `plausibility_max_payment_inr`, and `duplicate_window_seconds` explicitly rejects `isinstance(value, bool)` (and boolean strings like `"true"`/`"false"`) before Pydantic's integer/float coercion can turn `True` into `1` or `1.0`, while still permitting valid numeric environment-variable strings (e.g. `"100"`, `"0.5"`, `"31.0"`).
+
+
+
+### 2.3 Blocker 3 Fix: Resolved-Employer Policy Interface (`evaluate_gates`)
+
+* `evaluate_gates` in `backend/app/ledger/gates.py` enforces a strict resolved-employer contract:
+
+
+* All operations in `ops` are grouped by normalized employer name (`normalize(op.employer)`).
+* If `employer_id is not None` and `len(grouped_employers) > 1`, `evaluate_gates` immediately raises `ValueError("mixed_employers_with_single_id")` so a single `employer_id` can never supply opening balances or duplicate history across different employers.
+
+
+* Optional `employer_ids: Mapping[str, str | None] | None = None` maps each normalized employer name to its resolved worker-owned `employer_id` (or `None` if new). When `employer_id` is passed for a single-employer batch, it applies to that sole employer; for multi-employer internal batches, `employer_ids` maps each normalized employer name to its own resolved `employer_id`, looking up opening balances and duplicate history strictly per employer.
+
+
+
+
+
+### 2.4 Stage Transition & Authoritative Recheck Summary
+
+* **Stage order:** `IDENTITY` (new/fuzzy candidate employer) $\to$ `PLAUSIBILITY` (G3 rate outside `[100, 3000]`, days outside `[0.5, 31.0]`, payment/advance `> 100000`, or aggregate employer receipts `> opening_balance + batch_earnings`) $\to$ `DUPLICATE` (G6 active entry with same `(employer_id, work_date, amount_inr)` within `0 <= age <= 600s` or intra-batch identical `(employer_norm, kind, work_date, amount_inr)`) $\to$ `FINAL` (G5 full read-back).
+
+
+* **Internal source-free seed compatibility vs. G6 duplicate check:**
+* Both speech (`input_mode="speech"`) and internal (`input_mode="internal"`) batches compute `GateEvaluation`. Speech batches require `IDENTITY`, `PLAUSIBILITY`, and `DUPLICATE` stages when triggered; internal source-free batches (`input_mode="internal"`, used for seeding in tests) go directly to `FINAL` unless an active duplicate in `DUPLICATE` is present on a speech batch, preserving existing internal seed helpers while enforcing full G3/G6 staging on all speech-backed proposals.
+
+
+
+
+
+---
+
+## 3. Complete Implementation Code and Narrow Unified Diffs
+
+### 3.1 New Module: `backend/app/ledger/gates.py`
+
+```python
+"""Pure configurable G3 plausibility/overpayment and G6 duplicate policy evaluation."""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from app.nlu.grounding import source_time
+from app.nlu.normalize import normalize
+
+from .validation import MAX_SQLITE_INTEGER, ValidatedOperation
+
+
+def _strict_positive_int(value: object, name: str) -> int:
+    if type(value) is not int or not 1 <= value <= MAX_SQLITE_INTEGER:
+        raise ValueError(f"invalid_{name}")
+    return value
+
+
+def _strict_half_days(value: object, name: str) -> float:
+    if type(value) not in {int, float}:
+        raise ValueError(f"invalid_{name}")
+    try:
+        days = float(value)
+        dec = Decimal(str(value))
+    except Exception as exc:
+        raise ValueError(f"invalid_{name}") from exc
+    if not dec.is_finite() or days < 0.5 or Decimal(str(days)) != dec:
+        raise ValueError(f"invalid_{name}")
+    half_days = dec * 2
+    if half_days != half_days.to_integral_value():
+        raise ValueError(f"invalid_{name}")
+    return days
+
+
+@dataclass(frozen=True)
+class GatePolicy:
+    min_rate_inr: int = 100
+    max_rate_inr: int = 3000
+    min_days: float = 0.5
+    max_days: float = 31.0
+    max_payment_inr: int = 100000
+    duplicate_window_seconds: int = 600
+
+    def __post_init__(self):
+        min_rate = _strict_positive_int(self.min_rate_inr, "min_rate_inr")
+        max_rate = _strict_positive_int(self.max_rate_inr, "max_rate_inr")
+        if min_rate > max_rate:
+            raise ValueError("invalid_rate_bounds")
+        min_d = _strict_half_days(self.min_days, "min_days")
+        max_d = _strict_half_days(self.max_days, "max_days")
+        if min_d > max_d:
+            raise ValueError("invalid_days_bounds")
+        _strict_positive_int(self.max_payment_inr, "max_payment_inr")
+        _strict_positive_int(self.duplicate_window_seconds, "duplicate_window_seconds")
+        object.__setattr__(self, "min_days", min_d)
+        object.__setattr__(self, "max_days", max_d)
+
+    def to_dict(self) -> dict[str, int | float]:
+        return dict(
+            min_rate_inr=self.min_rate_inr,
+            max_rate_inr=self.max_rate_inr,
+            min_days=self.min_days,
+            max_days=self.max_days,
+            max_payment_inr=self.max_payment_inr,
+            duplicate_window_seconds=self.duplicate_window_seconds,
+        )
+
+
+@dataclass(frozen=True)
+class GateEvaluation:
+    plausibility_reasons: tuple[dict[str, Any], ...] = ()
+    duplicate_reasons: tuple[dict[str, Any], ...] = ()
+
+    @property
+    def needs_plausibility(self) -> bool:
+        return bool(self.plausibility_reasons)
+
+    @property
+    def needs_duplicate(self) -> bool:
+        return bool(self.duplicate_reasons)
+
+
+def evaluate_gates(
+    ops: Sequence[ValidatedOperation],
+    *,
+    policy: GatePolicy,
+    employer_id: str | None = None,
+    employer_ids: Mapping[str, str | None] | None = None,
+    employer_balances: Mapping[str, int],
+    active_entries: Sequence[Mapping[str, Any]],
+    current_time: datetime,
+) -> GateEvaluation:
+    """
+    Evaluate G3 plausibility (rate, duration, payment ceiling, per-employer overpayment)
+    and G6 duplicate protection (active history within window + intra-batch identical ops).
+    Pure function: never queries or mutates the database.
+    """
+    if not isinstance(policy, GatePolicy):
+        raise ValueError("invalid_gate_policy")
+    if not ops:
+        raise ValueError("nonempty_operations_required")
+    current_ist = source_time(current_time.isoformat()) if isinstance(current_time, datetime) else None
+    if current_ist is None:
+        raise ValueError("invalid_current_time")
+
+    grouped_employers: list[tuple[str, str]] = []
+    seen_norms: set[str] = set()
+    for op in ops:
+        norm_emp = normalize(op.employer)
+        if norm_emp not in seen_norms:
+            seen_norms.add(norm_emp)
+            grouped_employers.append((norm_emp, op.employer))
+
+    # Never allow a single resolved employer_id to be reused across multiple distinct employers.
+    if employer_id is not None and len(grouped_employers) > 1:
+        raise ValueError("mixed_employers_with_single_id")
+
+    resolved_id_by_norm: dict[str, str | None] = {}
+    for norm_emp, display_emp in grouped_employers:
+        if employer_ids is not None:
+            if norm_emp in employer_ids:
+                resolved_id_by_norm[norm_emp] = employer_ids[norm_emp]
+            elif display_emp in employer_ids:
+                resolved_id_by_norm[norm_emp] = employer_ids[display_emp]
+            else:
+                resolved_id_by_norm[norm_emp] = None
+        elif len(grouped_employers) == 1:
+            resolved_id_by_norm[norm_emp] = employer_id
+        else:
+            resolved_id_by_norm[norm_emp] = None
+
+    plausibility: list[dict[str, Any]] = []
+    duplicates: list[dict[str, Any]] = []
+
+    # 1. Per-operation G3 rate, duration, and single-receipt amount checks in operation order.
+    for index, op in enumerate(ops):
+        if op.kind == "WORK":
+            if op.rate_inr is not None and not (policy.min_rate_inr <= op.rate_inr <= policy.max_rate_inr):
+                plausibility.append(
+                    dict(
+                        code="rate_out_of_bounds",
+                        op_index=index,
+                        employer=op.employer,
+                        rate_inr=op.rate_inr,
+                    )
+                )
+            if op.days is not None and not (policy.min_days <= op.days <= policy.max_days):
+                plausibility.append(
+                    dict(
+                        code="days_out_of_bounds",
+                        op_index=index,
+                        employer=op.employer,
+                        days=op.days,
+                    )
+                )
+        else:
+            if op.amount_inr > policy.max_payment_inr:
+                plausibility.append(
+                    dict(
+                        code="payment_exceeds_limit",
+                        op_index=index,
+                        kind=op.kind,
+                        employer=op.employer,
+                        amount_inr=op.amount_inr,
+                    )
+                )
+
+    # 2. Per-employer aggregate G3 overpayment check (never clamping zero or negative balances).
+    for norm_emp, display_emp in grouped_employers:
+        emp_ops = [op for op in ops if normalize(op.employer) == norm_emp]
+        target_emp_id = resolved_id_by_norm[norm_emp]
+        batch_earnings = sum(op.amount_inr for op in emp_ops if op.kind == "WORK")
+        batch_receipts = sum(op.amount_inr for op in emp_ops if op.kind in {"PAYMENT", "ADVANCE"})
+        if batch_receipts > 0:
+            if target_emp_id is not None:
+                if target_emp_id in employer_balances:
+                    opening_balance = int(employer_balances[target_emp_id])
+                elif norm_emp in employer_balances:
+                    opening_balance = int(employer_balances[norm_emp])
+                elif display_emp in employer_balances:
+                    opening_balance = int(employer_balances[display_emp])
+                else:
+                    opening_balance = 0
+            else:
+                if norm_emp in employer_balances:
+                    opening_balance = int(employer_balances[norm_emp])
+                elif display_emp in employer_balances:
+                    opening_balance = int(employer_balances[display_emp])
+                else:
+                    opening_balance = 0
+            available_balance = opening_balance + batch_earnings
+            if batch_receipts > available_balance:
+                plausibility.append(
+                    dict(
+                        code="overpayment",
+                        employer_id=target_emp_id,
+                        employer=display_emp,
+                        opening_balance_inr=opening_balance,
+                        batch_earnings_inr=batch_earnings,
+                        available_balance_inr=available_balance,
+                        receipts_inr=batch_receipts,
+                    )
+                )
+
+    # 3. G6 duplicate check against active confirmed history within [0, duplicate_window_seconds].
+    for index, op in enumerate(ops):
+        norm_emp = normalize(op.employer)
+        target_emp_id = resolved_id_by_norm[norm_emp]
+        if target_emp_id is None:
+            continue
+        matched_ids: list[str] = []
+        for entry in active_entries:
+            if (
+                entry.get("employer_id") != target_emp_id
+                or entry.get("work_date") != op.work_date
+                or entry.get("amount_inr") != op.amount_inr
+            ):
+                continue
+            created_raw = entry.get("created_at")
+            if not isinstance(created_raw, str):
+                continue
+            age_seconds = (current_ist - source_time(created_raw)).total_seconds()
+            if 0.0 <= age_seconds <= float(policy.duplicate_window_seconds):
+                entry_id = entry.get("id")
+                if isinstance(entry_id, str) and entry_id:
+                    matched_ids.append(entry_id)
+        if matched_ids:
+            duplicates.append(
+                dict(
+                    code="historical_duplicate",
+                    op_index=index,
+                    employer_id=target_emp_id,
+                    work_date=op.work_date,
+                    amount_inr=op.amount_inr,
+                    matched_entry_ids=sorted(set(matched_ids)),
+                )
+            )
+
+    # 4. G6 intra-batch duplicate check for repeated identical operations in the same proposal.
+    seen_ops: dict[tuple[str, str, str, int], int] = {}
+    for index, op in enumerate(ops):
+        key = (normalize(op.employer), op.kind, op.work_date, op.amount_inr)
+        if key in seen_ops:
+            duplicates.append(
+                dict(
+                    code="batch_duplicate",
+                    first_op_index=seen_ops[key],
+                    op_index=index,
+                    kind=op.kind,
+                    work_date=op.work_date,
+                    amount_inr=op.amount_inr,
+                )
+            )
+        else:
+            seen_ops[key] = index
+
+    return GateEvaluation(
+        plausibility_reasons=tuple(plausibility),
+        duplicate_reasons=tuple(duplicates),
+    )
+
+```
+
+---
+
+### 3.2 Narrow Unified Diffs Against Supplied Snapshot (`5cafb18`)
+
+```diff
+--- a/.env.example
++++ b/.env.example
+@@ -16,6 +16,13 @@
+ # Application retries per failed recording, in addition to its initial upload.
+ # Each speech request still has the separate bounded transport retry policy.
+ UTTERANCE_RETRY_LIMIT=2
++# Gate G3 plausibility bounds and Gate G6 duplicate detection window.
++PLAUSIBILITY_MIN_RATE_INR=100
++PLAUSIBILITY_MAX_RATE_INR=3000
++PLAUSIBILITY_MIN_DAYS=0.5
++PLAUSIBILITY_MAX_DAYS=31.0
++PLAUSIBILITY_MAX_PAYMENT_INR=100000
++DUPLICATE_WINDOW_SECONDS=600
+ DATA_DIR=./data
+ DB_URL=sqlite:///./data/hisaab.db
+ ALLOWED_ORIGINS=http://localhost:5173
+
+```
+
+```diff
+--- a/backend/app/config.py
++++ b/backend/app/config.py
+@@ -1,6 +1,6 @@
+ from pathlib import Path
+ 
+-from pydantic import Field, model_validator
++from pydantic import Field, field_validator, model_validator
+ from pydantic_settings import BaseSettings, SettingsConfigDict
+ 
+ V3_VOICES = frozenset(
+@@ -30,6 +30,27 @@
+     audio_retention_days: int = Field(default=30, ge=1)
+     llm_provider: str = "none"
+     mock_manifest: Path = Path("backend/tests/fixtures/stt.json")
++    plausibility_min_rate_inr: int = Field(default=100, ge=1)
++    plausibility_max_rate_inr: int = Field(default=3000, ge=1)
++    plausibility_min_days: float = Field(default=0.5, ge=0.5)
++    plausibility_max_days: float = Field(default=31.0, ge=0.5)
++    plausibility_max_payment_inr: int = Field(default=100000, ge=1)
++    duplicate_window_seconds: int = Field(default=600, ge=1)
++
++    @field_validator(
++        "plausibility_min_rate_inr",
++        "plausibility_max_rate_inr",
++        "plausibility_min_days",
++        "plausibility_max_days",
++        "plausibility_max_payment_inr",
++        "duplicate_window_seconds",
++        mode="before",
++    )
++    @classmethod
++    def reject_boolean_policy_bounds(cls, value):
++        if isinstance(value, bool):
++            raise ValueError("Boolean values are not allowed for numeric gate policy settings")
++        return value
+ 
+     @model_validator(mode="after")
+     def validate_config(self):
+@@ -44,4 +65,16 @@
+             raise ValueError("STT_DUAL_PASS requires cross-pass gating, which is not implemented yet")
+         if self.llm_provider != "none":
+             raise ValueError("LLM fallback is not implemented; use LLM_PROVIDER=none")
++        self.gate_policy()
+         return self
++
++    def gate_policy(self):
++        from app.ledger.gates import GatePolicy
++
++        return GatePolicy(
++            min_rate_inr=self.plausibility_min_rate_inr,
++            max_rate_inr=self.plausibility_max_rate_inr,
++            min_days=self.plausibility_min_days,
++            max_days=self.plausibility_max_days,
++            max_payment_inr=self.plausibility_max_payment_inr,
++            duplicate_window_seconds=self.duplicate_window_seconds,
++        )
+
+```
+
+```diff
+--- a/backend/app/nlu/templates_hi.py
++++ b/backend/app/nlu/templates_hi.py
+@@ -22,6 +22,7 @@
+ REPLACED = "पिछला हिसाब अभी नहीं लिखा। नया हिसाब सुनिए। "
+ SAFETY = "रकम और दिन ध्यान से सुनिए। पक्का? "
+ DUPLICATE = "यह पहले ही लिखा है। फिर से जोड़ूँ? "
++DUPLICATE_QUESTION = "यह पहले ही लिखा है। फिर से जोड़ूँ?"
+ UNDO_ASK = "यह एंट्री हटाऊँ? "
+ 
+ 
+@@ -31,6 +32,33 @@
+     if status == "candidate_question":
+         return f"{employer} ही?"
+     raise ValueError("invalid_identity_question")
++
++
++def plausibility_question(reasons):
++    if not reasons:
++        raise ValueError("invalid_plausibility_question")
++    parts = []
++    for reason in reasons:
++        code = reason.get("code")
++        if code == "rate_out_of_bounds":
++            try:
++                parts.append(f"{to_words(reason['rate_inr'])} रुपये की दिहाड़ी")
++            except ValueError:
++                parts.append("इतनी दिहाड़ी")
++        elif code == "days_out_of_bounds":
++            try:
++                parts.append(f"{to_words(reason['days'])} दिन का काम")
++            except ValueError:
++                parts.append("इतने दिन का काम")
++        elif code == "payment_exceeds_limit":
++            try:
++                parts.append(f"{to_words(reason['amount_inr'])} रुपये की रकम")
++            except ValueError:
++                parts.append("इतनी बड़ी रकम")
++        elif code == "overpayment":
++            try:
++                parts.append(f"बाकी से ज़्यादा {to_words(reason['receipts_inr'])} रुपये मिले")
++            except ValueError:
++                parts.append("बाकी से ज़्यादा रकम")
++    if not parts:
++        raise ValueError("invalid_plausibility_question")
++    return " और ".join(parts) + "? पक्का?"
+ 
+ 
+ def preview(ops):
+
+```
+
+```diff
+--- a/backend/app/ledger/provenance.py
++++ b/backend/app/ledger/provenance.py
+@@ -1,5 +1,11 @@
+ """Shape validation for ordered sources, separate from financial/hash payloads."""
+ 
++STAGE_CONFIRMATION_ORDER = {
++    "CLARIFICATION": 0,
++    "IDENTITY_CONFIRMATION": 1,
++    "PLAUSIBILITY_CONFIRMATION": 2,
++    "DUPLICATE_CONFIRMATION": 3,
++}
+ 
+ def source(utterance_id, audio_sha256, role="STATEMENT"):
+     return dict(utterance_id=utterance_id, audio_sha256=audio_sha256, role=role)
+@@ -12,24 +18,24 @@
+         raise ValueError("invalid_sources")
+     seen = set()
+     result = []
+-    identity_seen = False
++    max_stage_order = 0
+     for index, item in enumerate(sources):
+         if (
+             type(item) is not dict
+             or set(item) != {"utterance_id", "audio_sha256", "role"}
+             or type(item["utterance_id"]) is not str
+             or not item["utterance_id"]
+             or type(item["audio_sha256"]) is not str
+             or type(item["role"]) is not str
+-            or type(item["role"]) is not str
+             or (index == 0 and item["role"] != "STATEMENT")
+-            or (index > 0 and item["role"] not in {"CLARIFICATION", "IDENTITY_CONFIRMATION"})
+-            or (identity_seen and item["role"] == "CLARIFICATION")
+-            or (identity_seen and item["role"] == "IDENTITY_CONFIRMATION")
++            or (index > 0 and item["role"] not in STAGE_CONFIRMATION_ORDER)
+             or item["utterance_id"] in seen
+         ):
+             raise ValueError("invalid_sources")
++        if index > 0:
++            role_order = STAGE_CONFIRMATION_ORDER[item["role"]]
++            if role_order < max_stage_order or (role_order > 0 and role_order == max_stage_order):
++                raise ValueError("invalid_sources")
++            max_stage_order = role_order
+         seen.add(item["utterance_id"])
+-        identity_seen = identity_seen or item["role"] == "IDENTITY_CONFIRMATION"
+         result.append(dict(item))
+     if utterance_id is None:
+
+```
+
+```diff
+--- a/backend/app/ledger/service.py
++++ b/backend/app/ledger/service.py
+@@ -14,12 +14,26 @@
+ from app.nlu.normalize import normalize
+ from app.nlu.parse import fill_field, parse
+ 
++from .gates import GateEvaluation, GatePolicy, evaluate_gates
+ from .hashchain import entry_hash
+ from .migrations import migrate_schema
+ from .models import audit, conversation, employers, entries, entry_sources, metadata, utterances, workers
+-from .provenance import pending_sources, source, source_ids
++from .provenance import STAGE_CONFIRMATION_ORDER, numeric_sources, pending_sources, source, source_ids
+ from .validation import validate_operations
+ 
++VALID_ADD_STAGES = ("IDENTITY", "PLAUSIBILITY", "DUPLICATE", "FINAL")
++STAGE_AUDIT_EVENTS = {
++    "IDENTITY": "IDENTITY_ACKNOWLEDGED",
++    "PLAUSIBILITY": "PLAUSIBILITY_ACKNOWLEDGED",
++    "DUPLICATE": "DUPLICATE_ACKNOWLEDGED",
++}
++STAGE_SOURCE_ROLES = {
++    "IDENTITY": "IDENTITY_CONFIRMATION",
++    "PLAUSIBILITY": "PLAUSIBILITY_CONFIRMATION",
++    "DUPLICATE": "DUPLICATE_CONFIRMATION",
++}
++
+ 
+ def now():
+     return datetime.now(ZoneInfo("Asia/Kolkata"))
+@@ -30,8 +44,10 @@
+ 
+ 
+ class Ledger:
+-    def __init__(self, db_url: str):
++    def __init__(self, db_url: str, *, gate_policy: GatePolicy | None = None):
++        self.gate_policy = gate_policy if gate_policy is not None else GatePolicy()
++        if not isinstance(self.gate_policy, GatePolicy):
++            raise ValueError("invalid_gate_policy")
+         if db_url.startswith("sqlite:///") and not db_url.endswith(":memory:"):
+             Path(db_url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
+         self.engine = create_engine(db_url, connect_args={"check_same_thread": False, "timeout": 15})
+@@ -122,22 +138,79 @@
+         with self.transaction() as conn:
+             self._state(conn, worker, state, payload)
+ 
++    def _resolve_employer_ids_by_norm(self, conn, worker, pending_ops, decision) -> dict[str, str | None]:
++        norms = list(dict.fromkeys(normalize(op["employer"]) for op in pending_ops))
++        if decision is not None:
++            if len(norms) != 1:
++                raise ValueError("ungrounded_employer")
++            return {norms[0]: decision.employer_id}
++        result: dict[str, str | None] = {}
++        for norm_name in norms:
++            result[norm_name] = conn.scalar(
++                select(employers.c.id).where(
++                    employers.c.worker_id == worker,
++                    employers.c.name_norm == norm_name,
++                )
++            )
++        return result
++
++    def _evaluate_batch_gates(
++        self, conn, worker, validated_ops, decision, current_time: datetime
++    ) -> GateEvaluation:
++        active = self._active(conn, worker)
++        balances: dict[str, int] = {}
++        for emp in conn.execute(select(employers).where(employers.c.worker_id == worker)).mappings():
++            rows = [r for r in active if r["employer_id"] == emp["id"]]
++            earned = sum(r["amount_inr"] for r in rows if r["kind"] == "WORK")
++            received = sum(r["amount_inr"] for r in rows if r["kind"] in {"PAYMENT", "ADVANCE"})
++            bal = earned - received
++            balances[emp["id"]] = bal
++            balances[emp["name_norm"]] = bal
++            balances[emp["name"]] = bal
++        pending_ops = [op.pending_dict() for op in validated_ops]
++        employer_ids = self._resolve_employer_ids_by_norm(conn, worker, pending_ops, decision)
++        single_id = next(iter(employer_ids.values())) if len(employer_ids) == 1 else None
++        return evaluate_gates(
++            validated_ops,
++            policy=self.gate_policy,
++            employer_id=single_id,
++            employer_ids=employer_ids,
++            employer_balances=balances,
++            active_entries=active,
++            current_time=current_time,
++        )
++
++    @staticmethod
++    def _required_stages(identity: dict | None, evaluation: GateEvaluation, *, is_speech: bool) -> list[str]:
++        stages: list[str] = []
++        if identity and identity.get("status") in {"candidate_question", "new_name_question"}:
++            stages.append("IDENTITY")
++        if is_speech:
++            if evaluation.needs_plausibility:
++                stages.append("PLAUSIBILITY")
++            if evaluation.needs_duplicate:
++                stages.append("DUPLICATE")
++        stages.append("FINAL")
++        return stages
++
+     def prepare(self, worker, ops, audio_sha256="", utterance_id=None, *, sources=None):
+-        validated = validate_operations(ops, today=now().astimezone(ZoneInfo("Asia/Kolkata")).date())
++        current_time = now().astimezone(ZoneInfo("Asia/Kolkata"))
++        validated = validate_operations(ops, today=current_time.date())
+         sources = pending_sources(utterance_id, audio_sha256, sources)
+         batch = uid()
+         with self.transaction() as conn:
+             self._validate_source(conn, worker, utterance_id, audio_sha256)
+             for item in sources:
+                 self._validate_source(conn, worker, item["utterance_id"], item["audio_sha256"])
+             pending_ops = [op.pending_dict() for op in validated]
+             decision = self._validate_grounding(conn, worker, pending_ops, sources)
+-            if any(item["role"] == "IDENTITY_CONFIRMATION" for item in sources):
++            if any(item["role"] not in {"STATEMENT", "CLARIFICATION"} for item in sources):
+                 raise ValueError("unexpected_identity_source")
+             identity = self._identity_details(decision) if decision is not None else None
+             if identity:
+                 for op in pending_ops:
+                     op["employer"] = identity["employer_name"]
+-            stage = (
+-                "IDENTITY"
+-                if identity and identity["status"] in {"candidate_question", "new_name_question"}
+-                else "FINAL"
+-            )
++            validated = validate_operations(pending_ops, today=current_time.date())
++            evaluation = self._evaluate_batch_gates(conn, worker, validated, decision, current_time)
++            is_speech = bool(sources)
++            stages = self._required_stages(identity, evaluation, is_speech=is_speech)
++            stage = stages[0]
+             self._state(
+                 conn,
+                 worker,
+@@ -149,8 +222,13 @@
+                     audio_sha256=audio_sha256,
+                     utterance_id=utterance_id,
+                     sources=sources,
+-                    input_mode="speech" if sources else "internal",
++                    input_mode="speech" if is_speech else "internal",
+                     identity_decision=identity,
++                    plausibility_reasons=list(evaluation.plausibility_reasons) if is_speech else [],
++                    duplicate_reasons=list(evaluation.duplicate_reasons) if is_speech else [],
++                    gate_policy=self.gate_policy.to_dict(),
++                    stage_acks={},
+                 ),
+             )
+         return batch
+@@ -175,7 +253,7 @@
+             all_recordings.append(row)
+             if item["role"] in {"STATEMENT", "CLARIFICATION"}:
+                 recordings.append(row)
+-            elif item["role"] == "IDENTITY_CONFIRMATION":
++            elif item["role"] in STAGE_CONFIRMATION_ORDER and item["role"] != "CLARIFICATION":
+                 if parse(row["stt_verbatim"] or "").intent != "CONFIRM_YES":
+                     raise ValueError("invalid_identity_confirmation")
+             else:
+@@ -216,13 +294,179 @@
+     @staticmethod
+     def _identity_binding(worker, payload):
+         """Exact server consent scope, outside the historical financial chain."""
+         return dict(
+             worker_id=worker,
+             identity_batch_id=payload.get("identity_batch_id"),
+             final_batch_id=payload["batch_id"],
+             ops=payload["ops"],
+             sources=payload["sources"],
+             identity_decision=payload["identity_decision"],
+             input_mode=payload["input_mode"],
+         )
+ 
++    @staticmethod
++    def _stage_binding(
++        worker,
++        *,
++        stage: str,
++        consumed_batch_id: str,
++        next_batch_id: str,
++        next_stage: str,
++        prior_sources: list[dict],
++        added_source: dict | None,
++        payload: dict,
++        stage_reasons,
++    ) -> dict:
++        return dict(
++            worker_id=worker,
++            stage=stage,
++            consumed_batch_id=consumed_batch_id,
++            next_batch_id=next_batch_id,
++            next_stage=next_stage,
++            ops=payload["ops"],
++            numeric_sources=numeric_sources(payload["sources"]),
++            prior_sources=prior_sources,
++            added_source=added_source,
++            confirmation_method="voice" if added_source is not None else "button",
++            stage_sources=payload["sources"],
++            identity_decision=payload.get("identity_decision"),
++            input_mode=payload.get("input_mode"),
++            gate_policy=payload.get("gate_policy"),
++            stage_reasons=stage_reasons,
++        )
++
++    def _verify_stage_chain(
++        self,
++        conn,
++        worker,
++        payload: dict,
++        decision,
++        evaluation: GateEvaluation,
++        *,
++        target_stage: str,
++    ):
++        is_speech = payload.get("input_mode") == "speech"
++        if not is_speech:
++            if (
++                payload.get("stage_acks")
++                or payload.get("identity_ack_id") is not None
++                or payload.get("sources")
++            ):
++                raise ValueError("unexpected_stage_acknowledgement")
++            return
++
++        if payload.get("gate_policy") != self.gate_policy.to_dict():
++            raise ValueError("gate_policy_changed")
++        identity = payload.get("identity_decision")
++        required_now = self._required_stages(identity, evaluation, is_speech=True)
++        stage_acks = payload.get("stage_acks")
++        if stage_acks is None:
++            legacy_id = payload.get("identity_ack_id")
++            stage_acks = {"IDENTITY": legacy_id} if type(legacy_id) is int else {}
++        if type(stage_acks) is not dict:
++            raise ValueError("invalid_stage_acknowledgements")
++
++        order_index = {name: idx for idx, name in enumerate(VALID_ADD_STAGES)}
++        if target_stage not in order_index:
++            raise ValueError("invalid_confirmation_stage")
++        target_idx = order_index[target_stage]
++
++        for req_stage in required_now:
++            if order_index[req_stage] < target_idx and req_stage not in stage_acks:
++                if req_stage == "IDENTITY":
++                    raise ValueError("identity_acknowledgement_required")
++                if req_stage == "PLAUSIBILITY":
++                    raise ValueError("plausibility_acknowledgement_required")
++                raise ValueError("duplicate_acknowledgement_required")
++
++        ordered_acked = sorted(
++            stage_acks.keys(),
++            key=lambda s: order_index.get(s, 999),
++        )
++        if any(s not in STAGE_AUDIT_EVENTS or order_index[s] >= target_idx for s in ordered_acked):
++            raise ValueError("invalid_stage_acknowledgements")
++
++        num_sources = numeric_sources(payload["sources"])
++        all_sources = payload["sources"]
++
++        records = []
++        for ack_stage in ordered_acked:
++            ack_id = stage_acks[ack_stage]
++            if ack_stage == "IDENTITY" and payload.get("identity_ack_id") != ack_id:
++                raise ValueError("invalid_identity_acknowledgement")
++            if type(ack_id) is not int:
++                raise ValueError("invalid_stage_acknowledgements")
++            row = conn.execute(
++                select(audit.c.detail_json).where(
++                    audit.c.id == ack_id,
++                    audit.c.worker_id == worker,
++                    audit.c.event == STAGE_AUDIT_EVENTS[ack_stage],
++                )
++            ).first()
++            if row is None:
++                raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement")
++            detail = json.loads(row.detail_json)
++            if type(detail) is not dict:
++                raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement")
++            records.append((ack_stage, detail))
++
++        expected_sources = list(num_sources)
++        for idx, (ack_stage, detail) in enumerate(records):
++            expected_next_stage = records[idx + 1][0] if idx + 1 < len(records) else target_stage
++            expected_next_batch = (
++                records[idx + 1][1].get("consumed_batch_id")
++                if idx + 1 < len(records)
++                else payload.get("batch_id")
++            )
++            prior_srcs = detail.get("prior_sources")
++            added_src = detail.get("added_source")
++            method = detail.get("confirmation_method")
++            stage_srcs = detail.get("stage_sources")
++            expected_role = STAGE_SOURCE_ROLES[ack_stage]
++
++            if method == "button":
++                if added_src is not None:
++                    raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement")
++                expected_after = list(expected_sources)
++            elif method == "voice":
++                if (
++                    type(added_src) is not dict
++                    or set(added_src) != {"utterance_id", "audio_sha256", "role"}
++                    or added_src.get("role") != expected_role
++                ):
++                    raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement")
++                expected_after = [*expected_sources, added_src]
++            else:
++                raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement")
++
++            if (
++                detail.get("worker_id") != worker
++                or detail.get("stage") != ack_stage
++                or detail.get("next_stage") != expected_next_stage
++                or detail.get("next_batch_id") != expected_next_batch
++                or detail.get("ops") != payload.get("ops")
++                or detail.get("numeric_sources") != num_sources
++                or prior_srcs != expected_sources
++                or stage_srcs != expected_after
++                or detail.get("identity_decision") != identity
++                or detail.get("input_mode") != payload.get("input_mode")
++                or detail.get("gate_policy") != self.gate_policy.to_dict()
++            ):
++                raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement")
++
++            if ack_stage == "IDENTITY":
++                if (
++                    detail.get("consumed_batch_id") != payload.get("identity_batch_id")
++                    or detail.get("stage_reasons") != identity
++                ):
++                    raise ValueError("invalid_identity_acknowledgement")
++            elif ack_stage == "PLAUSIBILITY":
++                if detail.get("stage_reasons") != list(evaluation.plausibility_reasons):
++                    raise ValueError("plausibility_risk_changed")
++            elif ack_stage == "DUPLICATE":
++                ack_dups = detail.get("stage_reasons")
++                if not isinstance(ack_dups, list) or not ack_dups:
++                    raise ValueError("invalid_duplicate_acknowledgement")
++                if evaluation.needs_duplicate and ack_dups != list(evaluation.duplicate_reasons):
++                    raise ValueError("duplicate_risk_changed")
++
++            expected_sources = expected_after
++
++        # Exact tail equality: every acknowledgement source in payload["sources"] must be
++        # accounted for by its stage's authoritative audit record.
++        if all_sources != expected_sources:
++            raise ValueError("unacknowledged_stage_confirmation_source")
++
+     def _check_identity(self, conn, worker, payload, decision, *, require_acceptance):
+         expected = self._identity_details(decision) if decision is not None else None
+         if payload.get("identity_decision") != expected:
+@@ -255,17 +499,9 @@
+             return
+         if require_acceptance:
+             identity_id = payload.get("identity_ack_id")
+             if type(identity_id) is not int:
+                 raise ValueError("identity_acknowledgement_required")
+-            accepted = conn.execute(
+-                select(audit.c.detail_json).where(
+-                    audit.c.id == identity_id,
+-                    audit.c.worker_id == worker,
+-                    audit.c.event == "IDENTITY_ACKNOWLEDGED",
+-                )
+-            ).first()
+-            expected_binding = self._identity_binding(worker, payload)
+-            if accepted is None or json.loads(accepted.detail_json) != expected_binding:
+-                raise ValueError("invalid_identity_acknowledgement")
+ 
+     def _validate_source(self, conn, worker, utterance_id, audio_sha256):
+         if type(audio_sha256) is not str:
+@@ -361,51 +597,95 @@
+             if state["state"] == "AWAITING_CONFIRM" and answer:
+-                if type(payload.get("stage")) is not str or payload["stage"] not in {"IDENTITY", "FINAL"}:
++                current_stage = payload.get("stage")
++                if type(current_stage) is not str or current_stage not in VALID_ADD_STAGES:
+                     raise ValueError("invalid_confirmation_stage")
+-                if payload["stage"] == "IDENTITY":
++                if current_stage != "FINAL":
+                     sources = pending_sources(
+                         payload.get("utterance_id"), payload.get("audio_sha256", ""), payload.get("sources")
+                     )
+                     if payload.get("input_mode") != "speech" or not sources:
+                         raise ValueError("invalid_pending_input_mode")
+-                    if any(item["role"] == "IDENTITY_CONFIRMATION" for item in sources):
++                    role_for_stage = STAGE_SOURCE_ROLES[current_stage]
++                    if any(item["role"] == role_for_stage for item in sources):
+                         raise ValueError("unexpected_identity_source")
+-                    validated = validate_operations(
+-                        payload.get("ops"), today=now().astimezone(ZoneInfo("Asia/Kolkata")).date()
+-                    )
++                    current_time = now().astimezone(ZoneInfo("Asia/Kolkata"))
++                    validated = validate_operations(payload.get("ops"), today=current_time.date())
+                     decision = self._validate_grounding(
+                         conn, worker, [op.pending_dict() for op in validated], sources
+                     )
+-                    self._check_identity(conn, worker, payload, decision, require_acceptance=False)
+-                    if decision.status not in {"candidate_question", "new_name_question"}:
++                    self._check_identity(
++                        conn,
++                        worker,
++                        payload,
++                        decision,
++                        require_acceptance=current_stage != "IDENTITY",
++                    )
++                    evaluation = self._evaluate_batch_gates(conn, worker, validated, decision, current_time)
++                    self._verify_stage_chain(
++                        conn, worker, payload, decision, evaluation, target_stage=current_stage
++                    )
++                    if current_stage == "IDENTITY":
++                        if decision.status not in {"candidate_question", "new_name_question"}:
++                            raise ValueError("invalid_identity_stage")
++                        stage_reasons = payload.get("identity_decision")
++                    elif current_stage == "PLAUSIBILITY":
++                        if (
++                            not evaluation.needs_plausibility
++                            or payload.get("plausibility_reasons") != list(evaluation.plausibility_reasons)
++                        ):
++                            raise ValueError("invalid_plausibility_stage")
++                        stage_reasons = list(evaluation.plausibility_reasons)
++                    else:
++                        if (
++                            not evaluation.needs_duplicate
++                            or payload.get("duplicate_reasons") != list(evaluation.duplicate_reasons)
++                        ):
++                            raise ValueError("invalid_duplicate_stage")
++                        stage_reasons = list(evaluation.duplicate_reasons)
++
++                    prior_sources = [dict(item) for item in sources]
++                    added_source = None
+                     if confirmation:
+-                        sources.append(
+-                            source(
+-                                confirmation["utterance_id"],
+-                                confirmation["audio_sha256"],
+-                                "IDENTITY_CONFIRMATION",
+-                            )
++                        added_source = source(
++                            confirmation["utterance_id"],
++                            confirmation["audio_sha256"],
++                            role_for_stage,
+                         )
+-                        # Revalidate the full chronology and positive identity transcript.
++                        sources.append(added_source)
++                        # Revalidate the full chronology and positive transcript.
+                         self._validate_grounding(
+                             conn, worker, [op.pending_dict() for op in validated], sources
+                         )
++                    required_stages = self._required_stages(
++                        payload.get("identity_decision"), evaluation, is_speech=True
++                    )
++                    stage_acks = dict(payload.get("stage_acks") or {})
++                    if current_stage != "IDENTITY" and payload.get("identity_ack_id") is not None:
++                        stage_acks.setdefault("IDENTITY", payload["identity_ack_id"])
++                    next_stage = next(
++                        s
++                        for s in required_stages
++                        if s != current_stage and s not in stage_acks
++                    )
++                    next_batch = uid()
+                     successor = dict(payload)
+-                    successor.update(stage="FINAL", batch_id=uid(), identity_batch_id=batch, sources=sources)
++                    successor.update(
++                        stage=next_stage,
++                        batch_id=next_batch,
++                        sources=sources,
++                        plausibility_reasons=list(evaluation.plausibility_reasons),
++                        duplicate_reasons=list(evaluation.duplicate_reasons),
++                        gate_policy=self.gate_policy.to_dict(),
++                    )
++                    if current_stage == "IDENTITY":
++                        successor["identity_batch_id"] = batch
++                    binding = self._stage_binding(
++                        worker,
++                        stage=current_stage,
++                        consumed_batch_id=batch,
++                        next_batch_id=next_batch,
++                        next_stage=next_stage,
++                        prior_sources=prior_sources,
++                        added_source=added_source,
++                        payload=successor,
++                        stage_reasons=stage_reasons,
++                    )
+                     accepted = conn.execute(
+                         insert(audit).values(
+                             worker_id=worker,
+-                            event="IDENTITY_ACKNOWLEDGED",
+-                            detail_json=json.dumps(
+-                                self._identity_binding(worker, successor), ensure_ascii=False
+-                            ),
++                            event=STAGE_AUDIT_EVENTS[current_stage],
++                            detail_json=json.dumps(binding, ensure_ascii=False),
+                             created_at=now().isoformat(),
+                         )
+                     )
+-                    successor["identity_ack_id"] = accepted.inserted_primary_key[0]
++                    ack_row_id = accepted.inserted_primary_key[0]
++                    stage_acks[current_stage] = ack_row_id
++                    successor["stage_acks"] = stage_acks
++                    if current_stage == "IDENTITY":
++                        successor["identity_ack_id"] = ack_row_id
+                     self._state(conn, worker, "AWAITING_CONFIRM", successor)
+                     self._mark_sources(conn, worker, source_ids(successor), "AWAITING_CONFIRM")
+                     return
+@@ -439,14 +719,19 @@
+                 else:
+                     if "target" in payload or not {"ops", "audio_sha256", "utterance_id"} <= payload.keys():
+                         raise ValueError("invalid_pending_batch")
+-                    validated = validate_operations(
+-                        payload.get("ops"), today=now().astimezone(ZoneInfo("Asia/Kolkata")).date()
+-                    )
++                    if payload.get("stage") != "FINAL":
++                        raise ValueError("invalid_confirmation_stage")
++                    current_time = now().astimezone(ZoneInfo("Asia/Kolkata"))
++                    validated = validate_operations(payload.get("ops"), today=current_time.date())
+                     if payload.get("input_mode") != ("speech" if numeric_sources else "internal"):
+                         raise ValueError("invalid_pending_input_mode")
+                     decision = self._validate_grounding(
+                         conn, worker, [op.pending_dict() for op in validated], numeric_sources
+                     )
+                     self._check_identity(conn, worker, payload, decision, require_acceptance=True)
++                    evaluation = self._evaluate_batch_gates(conn, worker, validated, decision, current_time)
++                    self._verify_stage_chain(
++                        conn, worker, payload, decision, evaluation, target_stage="FINAL"
++                    )
+                     self._validate_source(
+                         conn, worker, payload.get("utterance_id"), payload.get("audio_sha256", "")
+                     )
+
+```
+
+```diff
+--- a/backend/app/main.py
++++ b/backend/app/main.py
+@@ -41,7 +41,7 @@
+     @asynccontextmanager
+     async def lifespan(app):
+         cfg.data_dir.mkdir(parents=True, exist_ok=True)
+-        app.state.ledger = Ledger(cfg.db_url)
++        app.state.ledger = Ledger(cfg.db_url, gate_policy=cfg.gate_policy())
+         app.state.signer = MediaSigner(cfg.data_dir)
+         app.state.budget = CallBudget(cfg.data_dir / "usage.db", cfg.credit_call_budget)
+         app.state.locks = ProfileLocks()
+@@ -122,15 +122,14 @@
+     async def proposal_reply(identity, pending, prefix="", **extra):
+         ops = pending["ops"]
+         if pending["stage"] == "IDENTITY":
+             decision = pending["identity_decision"]
+             text = phrases.employer_question(decision["status"], decision["employer_name"])
++        elif pending["stage"] == "PLAUSIBILITY":
++            text = phrases.plausibility_question(pending.get("plausibility_reasons") or [])
++        elif pending["stage"] == "DUPLICATE":
++            text = phrases.DUPLICATE_QUESTION
+         else:
+-            text = ""
+-            if any(
+-                op["kind"] == "WORK"
+-                and (not 100 <= op["rate_inr"] <= 3000 or op["days"] > 31)
+-                or op.get("amount_inr", 0) > 100000
+-                for op in ops
+-            ):
+-                text += phrases.SAFETY
+-            text += phrases.preview(ops)
++            text = phrases.preview(ops)
+         return await reply(
+             identity,
+             "AWAITING_CONFIRM",
+
+```
+
+---
+
+## 4. Proposed Regression Tests — UNRUN
+
+All test files and modifications below are **UNRUN**.
+
+### 4.1 Complete New Test File: `backend/tests/test_gates.py` (UNRUN)
+
+```python
+import io
+import json
+import struct
+import wave
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import insert, select, update
+
+from app import main
+from app.audio.retention import cleanup_audio
+from app.config import Settings
+from app.ledger import service
+from app.ledger.gates import GatePolicy, evaluate_gates
+from app.ledger.hashchain import entry_hash
+from app.ledger.models import audit, conversation, employers, entries, entry_sources, utterances
+from app.ledger.provenance import source
+from app.ledger.service import Ledger
+from app.ledger.validation import validate_operations
+from app.nlu.parse import parse
+
+TODAY = datetime(2026, 10, 28, 12, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+
+
+def clip(seed: int = 0) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav_file:
+        wav_file.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        wav_file.writeframes(struct.pack("<h", seed) * 16000)
+    return buf.getvalue()
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    current = [TODAY]
+    monkeypatch.setattr(service, "now", lambda: current[0])
+    monkeypatch.setattr(main, "now", lambda: current[0])
+    return current
+
+
+@pytest.fixture
+def ledger_ctx(tmp_path, clock):
+    ledger = Ledger(f"sqlite:///{tmp_path / 'gates.db'}")
+    worker, _ = ledger.create_profile()
+    yield ledger, worker, clock
+    ledger.engine.dispose()
+
+
+def record_clip(ledger, worker, text: str, clip_id: str, created_at: str | None = None):
+    with ledger.transaction() as conn:
+        conn.execute(
+            insert(utterances).values(
+                id=clip_id,
+                worker_id=worker,
+                audio_sha256=f"sha-{clip_id}",
+                stt_verbatim=text,
+                status="PARSED",
+                created_at=created_at or service.now().isoformat(),
+            )
+        )
+    return source(clip_id, f"sha-{clip_id}")
+
+
+# --- 1. Pure Policy & Settings Boolean-Rejection Tests ---
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"min_rate_inr": True},
+        {"max_rate_inr": False},
+        {"min_rate_inr": 0},
+        {"min_rate_inr": 3001, "max_rate_inr": 3000},
+        {"min_days": 0.0},
+        {"min_days": 0.25},
+        {"min_days": True},
+        {"max_days": False},
+        {"max_days": float("nan")},
+        {"max_days": float("inf")},
+        {"min_days": 10.0, "max_days": 5.0},
+        {"max_payment_inr": 0},
+        {"max_payment_inr": True},
+        {"duplicate_window_seconds": 0},
+        {"duplicate_window_seconds": -10},
+        {"duplicate_window_seconds": True},
+    ],
+)
+def test_gate_policy_rejects_malformed_bounds(kwargs):
+    with pytest.raises(ValueError):
+        GatePolicy(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    [
+        "plausibility_min_rate_inr",
+        "plausibility_max_rate_inr",
+        "plausibility_min_days",
+        "plausibility_max_days",
+        "plausibility_max_payment_inr",
+        "duplicate_window_seconds",
+    ],
+)
+@pytest.mark.parametrize("bad_bool", [True, False])
+def test_settings_rejects_boolean_inputs_before_numeric_coercion(field_name, bad_bool):
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, **{field_name: bad_bool})
+
+
+def test_settings_accepts_valid_numeric_environment_strings_and_rejects_inverted_bounds():
+    cfg = Settings(
+        _env_file=None,
+        plausibility_min_rate_inr="150",
+        plausibility_max_rate_inr="2500",
+        plausibility_min_days="0.5",
+        plausibility_max_days="20.5",
+        plausibility_max_payment_inr="50000",
+        duplicate_window_seconds="300",
+    )
+    policy = cfg.gate_policy()
+    assert policy.min_rate_inr == 150
+    assert policy.max_rate_inr == 2500
+    assert policy.min_days == 0.5
+    assert policy.max_days == 20.5
+    assert policy.max_payment_inr == 50000
+    assert policy.duplicate_window_seconds == 300
+
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, plausibility_min_rate_inr=4000, plausibility_max_rate_inr=3000)
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, plausibility_min_days=15.0, plausibility_max_days=10.0)
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, plausibility_min_days=0.25)
+
+
+@pytest.mark.parametrize(
+    "rate,expected_plausible",
+    [(99, True), (100, False), (3000, False), (3001, True)],
+)
+def test_g3_rate_boundaries(rate, expected_plausible):
+    ops = validate_operations(
+        [{"kind": "WORK", "employer": "शर्मा जी", "date": "2026-10-28", "days": 1, "rate_inr": rate}],
+        today=TODAY.date(),
+    )
+    ev = evaluate_gates(
+        ops,
+        policy=GatePolicy(),
+        employer_id="emp-1",
+        employer_balances={"emp-1": 0},
+        active_entries=[],
+        current_time=TODAY,
+    )
+    assert ev.needs_plausibility is expected_plausible
+    if expected_plausible:
+        assert ev.plausibility_reasons[0]["code"] == "rate_out_of_bounds"
+
+
+@pytest.mark.parametrize(
+    "days,expected_plausible",
+    [(0.5, False), (31.0, False), (31.5, True), (35.0, True)],
+)
+def test_g3_days_boundaries_and_strict_invalid_days(days, expected_plausible):
+    ops = validate_operations(
+        [{"kind": "WORK", "employer": "शर्मा जी", "date": "2026-10-28", "days": days, "rate_inr": 500}],
+        today=TODAY.date(),
+    )
+    ev = evaluate_gates(
+        ops,
+        policy=GatePolicy(),
+        employer_id="emp-1",
+        employer_balances={"emp-1": 0},
+        active_entries=[],
+        current_time=TODAY,
+    )
+    assert ev.needs_plausibility is expected_plausible
+    if expected_plausible:
+        assert ev.plausibility_reasons[0]["code"] == "days_out_of_bounds"
+
+    for invalid_day in [0, 0.25, float("nan")]:
+        with pytest.raises(ValueError):
+            validate_operations(
+                [
+                    {
+                        "kind": "WORK",
+                        "employer": "शर्मा जी",
+                        "date": "2026-10-28",
+                        "days": invalid_day,
+                        "rate_inr": 500,
+                    }
+                ],
+                today=TODAY.date(),
+            )
+
+
+@pytest.mark.parametrize("kind", ["PAYMENT", "ADVANCE"])
+@pytest.mark.parametrize("amount,expected_limit_flag", [(100000, False), (100001, True)])
+def test_g3_received_amount_ceiling(kind, amount, expected_limit_flag):
+    ops = validate_operations(
+        [{"kind": kind, "employer": "शर्मा जी", "date": "2026-10-28", "amount_inr": amount}],
+        today=TODAY.date(),
+    )
+    ev = evaluate_gates(
+        ops,
+        policy=GatePolicy(),
+        employer_id="emp-1",
+        employer_balances={"emp-1": 200000},
+        active_entries=[],
+        current_time=TODAY,
+    )
+    codes = [r["code"] for r in ev.plausibility_reasons]
+    assert ("payment_exceeds_limit" in codes) is expected_limit_flag
+
+
+@pytest.mark.parametrize(
+    "opening,earnings_rate,receipts,expect_overpayment",
+    [
+        (0, 0, [1], True),  # opening 0 + earnings 0, receipt 1 -> triggers
+        (-200, 0, [100], True),  # opening -200 + earnings 0, receipt 100 -> triggers
+        (-200, 500, [400], True),  # opening -200 + earnings 500 (avail 300), receipt 400 -> triggers
+        (300, 500, [800], False),  # opening 300 + earnings 500 (avail 800), receipt 800 -> equal, no trigger
+        (300, 500, [801], True),  # opening 300 + earnings 500 (avail 800), receipt 801 -> exceeds
+        (300, 500, [400, 401], True),  # split receipts (400 + 401 = 801 > 800) -> aggregated, triggers
+    ],
+)
+def test_g3_overpayment_zero_negative_equal_exceeding_and_split_receipts(
+    opening, earnings_rate, receipts, expect_overpayment
+):
+    raw_ops = []
+    if earnings_rate > 0:
+        raw_ops.append(
+            {
+                "kind": "WORK",
+                "employer": "शर्मा जी",
+                "date": "2026-10-28",
+                "days": 1,
+                "rate_inr": earnings_rate,
+            }
+        )
+    for amt in receipts:
+        raw_ops.append({"kind": "PAYMENT", "employer": "शर्मा जी", "date": "2026-10-28", "amount_inr": amt})
+    ops = validate_operations(raw_ops, today=TODAY.date())
+    ev = evaluate_gates(
+        ops,
+        policy=GatePolicy(),
+        employer_id="emp-sharma",
+        employer_balances={"emp-sharma": opening},
+        active_entries=[],
+        current_time=TODAY,
+    )
+    codes = [r["code"] for r in ev.plausibility_reasons]
+    assert ("overpayment" in codes) is expect_overpayment
+
+
+def test_g3_advance_triggers_overpayment_when_exceeding_available_balance():
+    ops = validate_operations(
+        [{"kind": "ADVANCE", "employer": "शर्मा जी", "date": "2026-10-28", "amount_inr": 150}],
+        today=TODAY.date(),
+    )
+    ev = evaluate_gates(
+        ops,
+        policy=GatePolicy(),
+        employer_id="emp-sharma",
+        employer_balances={"emp-sharma": 0},
+        active_entries=[],
+        current_time=TODAY,
+    )
+    assert [r["code"] for r in ev.plausibility_reasons] == ["overpayment"]
+
+
+def test_resolved_employer_policy_rejects_mixed_employers_with_single_id_and_isolates_per_employer():
+    ops = validate_operations(
+        [
+            {"kind": "WORK", "employer": "वर्मा जी", "date": "2026-10-28", "days": 1, "rate_inr": 1000},
+            {"kind": "PAYMENT", "employer": "शर्मा जी", "date": "2026-10-28", "amount_inr": 500},
+        ],
+        today=TODAY.date(),
+    )
+    # Passing a single employer_id for a mixed-employer operation list must fail explicitly
+    # so Verma's balance (or ID) can never mask Sharma's overpayment or duplicate check.
+    with pytest.raises(ValueError, match="mixed_employers_with_single_id"):
+        evaluate_gates(
+            ops,
+            policy=GatePolicy(),
+            employer_id="emp-verma",
+            employer_balances={"emp-verma": 5000, "emp-sharma": 0},
+            active_entries=[],
+            current_time=TODAY,
+        )
+
+    # With explicit per-employer mapping (employer_ids), Verma's 5000 balance does not hide Sharma's 0 balance
+    ev = evaluate_gates(
+        ops,
+        policy=GatePolicy(),
+        employer_ids={"वर्मा जी": "emp-verma", "शर्मा जी": "emp-sharma"},
+        employer_balances={"emp-verma": 5000, "emp-sharma": 0},
+        active_entries=[
+            {
+                "id": "verma-dup",
+                "employer_id": "emp-verma",
+                "work_date": "2026-10-28",
+                "amount_inr": 500,
+                "created_at": TODAY.isoformat(),
+            }
+        ],
+        current_time=TODAY,
+    )
+    assert len(ev.plausibility_reasons) == 1
+    assert ev.plausibility_reasons[0]["code"] == "overpayment"
+    assert ev.plausibility_reasons[0]["employer_id"] == "emp-sharma"
+    # Verma's historical 500 entry must not trigger duplicate on Sharma's 500 payment
+    assert not ev.needs_duplicate
+
+
+@pytest.mark.parametrize(
+    "age_seconds,emp_id,work_date,amount,expect_dup",
+    [
+        (599, "emp-1", "2026-10-28", 500, True),  # just inside window
+        (600, "emp-1", "2026-10-28", 500, True),  # exact 600s boundary
+        (601, "emp-1", "2026-10-28", 500, False),  # just outside window
+        (10, "emp-2", "2026-10-28", 500, False),  # different employer
+        (10, "emp-1", "2026-10-27", 500, False),  # different work_date
+        (10, "emp-1", "2026-10-28", 501, False),  # different amount
+    ],
+)
+def test_g6_duplicate_window_and_key_boundaries(age_seconds, emp_id, work_date, amount, expect_dup):
+    ops = validate_operations(
+        [{"kind": "WORK", "employer": "शर्मा जी", "date": "2026-10-28", "days": 1, "rate_inr": 500}],
+        today=TODAY.date(),
+    )
+    active = [
+        {
+            "id": "entry-old",
+            "employer_id": emp_id,
+            "kind": "WORK",
+            "work_date": work_date,
+            "amount_inr": amount,
+            "created_at": (TODAY - timedelta(seconds=age_seconds)).isoformat(),
+        }
+    ]
+    ev = evaluate_gates(
+        ops,
+        policy=GatePolicy(),
+        employer_id="emp-1",
+        employer_balances={"emp-1": 500},
+        active_entries=active,
+        current_time=TODAY,
+    )
+    assert ev.needs_duplicate is expect_dup
+
+
+def test_g6_work_and_payment_of_equal_amount_in_one_batch_do_not_self_duplicate():
+    ops = validate_operations(
+        [
+            {"kind": "WORK", "employer": "शर्मा जी", "date": "2026-10-28", "days": 1, "rate_inr": 500},
+            {"kind": "PAYMENT", "employer": "शर्मा जी", "date": "2026-10-28", "amount_inr": 500},
+        ],
+        today=TODAY.date(),
+    )
+    ev = evaluate_gates(
+        ops,
+        policy=GatePolicy(),
+        employer_id="emp-1",
+        employer_balances={"emp-1": 0},
+        active_entries=[],
+        current_time=TODAY,
+    )
+    assert not ev.needs_duplicate
+    assert not ev.needs_plausibility
+
+
+# --- 2. Blocker 1 Tests: Unacknowledged Appended Stage Clips After Button Ack Must Fail ---
+
+
+@pytest.mark.parametrize("stage_to_spoof", ["IDENTITY", "PLAUSIBILITY", "DUPLICATE"])
+def test_button_ack_followed_by_appended_positive_stage_clip_fails_closed(ledger_ctx, stage_to_spoof):
+    ledger, worker, clock = ledger_ctx
+    if stage_to_spoof in {"PLAUSIBILITY", "DUPLICATE"}:
+        with ledger.transaction() as conn:
+            conn.execute(
+                insert(employers).values(
+                    id="emp-sharma",
+                    worker_id=worker,
+                    name="शर्मा जी",
+                    name_norm="शर्मा जी",
+                    created_at=(clock[0] - timedelta(minutes=20)).isoformat(),
+                )
+            )
+    if stage_to_spoof == "DUPLICATE":
+        seed_b = ledger.prepare(
+            worker,
+            [{"kind": "WORK", "employer": "शर्मा जी", "date": "2026-10-28", "days": 1, "rate_inr": 500}],
+        )
+        ledger.confirm(worker, seed_b, True)
+        clock[0] += timedelta(minutes=1)
+
+    if stage_to_spoof == "PLAUSIBILITY":
+        text = "आज शर्मा जी के यहाँ काम किया पाँच हज़ार दिहाड़ी"
+    else:
+        text = "आज शर्मा जी के यहाँ काम किया पाँच सौ दिहाड़ी"
+
+    entries_before = len(ledger.entries(worker))
+    employers_before = len(ledger.employers(worker))
+    head_before = ledger.integrity(worker)["head"]
+
+    stmt = record_clip(ledger, worker, text, f"stmt-{stage_to_spoof}")
+    batch = ledger.prepare(
+        worker,
+        parse(text, employers=["शर्मा जी"] if employers_before else [], today=clock[0].date()).ops,
+        stmt["audio_sha256"],
+        stmt["utterance_id"],
+        sources=[stmt],
+    )
+    assert ledger.state(worker)[1]["stage"] == stage_to_spoof
+
+    # Button-acknowledge the stage (no voice clip used)
+    ledger.confirm(worker, batch, True)
+    state, payload = ledger.state(worker)
+    assert state == "AWAITING_CONFIRM" and payload["stage"] == "FINAL"
+
+    # Now append an owned, valid positive 'हाँ' clip with the stage's confirmation role
+    extra_clip = record_clip(ledger, worker, "हाँ", f"extra-{stage_to_spoof}")
+    role_map = {
+        "IDENTITY": "IDENTITY_CONFIRMATION",
+        "PLAUSIBILITY": "PLAUSIBILITY_CONFIRMATION",
+        "DUPLICATE": "DUPLICATE_CONFIRMATION",
+    }
+    payload["sources"].append(
+        dict(
+            utterance_id=extra_clip["utterance_id"],
+            audio_sha256=extra_clip["audio_sha256"],
+            role=role_map[stage_to_spoof],
+        )
+    )
+    with ledger.transaction() as conn:
+        conn.execute(
+            update(conversation)
+            .where(conversation.c.worker_id == worker)
+            .values(payload_json=json.dumps(payload))
+        )
+
+    with pytest.raises(ValueError, match="unacknowledged_stage_confirmation_source"):
+        ledger.confirm(worker, payload["batch_id"], True)
+
+    assert len(ledger.entries(worker)) == entries_before
+    assert len(ledger.employers(worker)) == employers_before
+    assert ledger.integrity(worker)["head"] == head_before
+    with ledger.engine.connect() as conn:
+        confirmed_audits = conn.execute(
+            select(audit).where(audit.c.worker_id == worker, audit.c.event == "CONFIRMED")
+        ).all()
+        assert len(confirmed_audits) == (1 if stage_to_spoof == "DUPLICATE" else 0)
+
+
+# --- 3. Multi-Stage Conversation, Duplicate Aging, Restart, Expiry, Retention & Purge ---
+
+
+def test_identity_plausibility_duplicate_and_final_in_one_conversation(ledger_ctx):
+    ledger, worker, clock = ledger_ctx
+    with ledger.transaction() as conn:
+        conn.execute(
+            insert(employers).values(
+                id="emp-suresh",
+                worker_id=worker,
+                name="सुरेश कुमार",
+                name_norm="सुरेश कुमार",
+                created_at=(clock[0] - timedelta(minutes=10)).isoformat(),
+            )
+        )
+    seed_batch = ledger.prepare(
+        worker,
+        [{"kind": "WORK", "employer": "सुरेश कुमार", "date": "2026-10-28", "days": 1, "rate_inr": 5000}],
+    )
+    ledger.confirm(worker, seed_batch, True)
+    assert len(ledger.entries(worker)) == 1
+    head_before = ledger.integrity(worker)["head"]
+
+    clock[0] += timedelta(minutes=2)
+    text = "आज सुरेश कमल के यहाँ काम किया पाँच हज़ार दिहाड़ी"
+    stmt = record_clip(ledger, worker, text, "stmt-1")
+    b_id = ledger.prepare(
+        worker,
+        parse(text, employers=["सुरेश कुमार"], today=clock[0].date()).ops,
+        stmt["audio_sha256"],
+        stmt["utterance_id"],
+        sources=[stmt],
+    )
+
+    # Stage 1: IDENTITY
+    state, p1 = ledger.state(worker)
+    assert state == "AWAITING_CONFIRM" and p1["stage"] == "IDENTITY" and p1["batch_id"] == b_id
+    ack1 = record_clip(ledger, worker, "हाँ", "ack-id")
+    ledger.confirm(
+        worker,
+        b_id,
+        True,
+        confirmation_source={"utterance_id": ack1["utterance_id"], "audio_sha256": ack1["audio_sha256"]},
+    )
+    assert len(ledger.entries(worker)) == 1
+
+    # Stage 2: PLAUSIBILITY
+    state, p2 = ledger.state(worker)
+    assert state == "AWAITING_CONFIRM" and p2["stage"] == "PLAUSIBILITY"
+    b_plaus = p2["batch_id"]
+    assert b_plaus != b_id
+    ack2 = record_clip(ledger, worker, "हाँ", "ack-plaus")
+    ledger.confirm(
+        worker,
+        b_plaus,
+        True,
+        confirmation_source={"utterance_id": ack2["utterance_id"], "audio_sha256": ack2["audio_sha256"]},
+    )
+    assert len(ledger.entries(worker)) == 1
+
+    # Stage 3: DUPLICATE
+    state, p3 = ledger.state(worker)
+    assert state == "AWAITING_CONFIRM" and p3["stage"] == "DUPLICATE"
+    b_dup = p3["batch_id"]
+    assert b_dup not in {b_id, b_plaus}
+    ack3 = record_clip(ledger, worker, "हाँ", "ack-dup")
+    ledger.confirm(
+        worker,
+        b_dup,
+        True,
+        confirmation_source={"utterance_id": ack3["utterance_id"], "audio_sha256": ack3["audio_sha256"]},
+    )
+    assert len(ledger.entries(worker)) == 1
+
+    # Stage 4: FINAL
+    state, p4 = ledger.state(worker)
+    assert state == "AWAITING_CONFIRM" and p4["stage"] == "FINAL"
+    b_final = p4["batch_id"]
+    assert b_final not in {b_id, b_plaus, b_dup}
+
+    for old_b in (b_id, b_plaus, b_dup):
+        with pytest.raises(ValueError):
+            ledger.confirm(worker, old_b, True)
+    assert len(ledger.entries(worker)) == 1 and ledger.integrity(worker)["head"] == head_before
+
+    ack_final = record_clip(ledger, worker, "हाँ", "ack-final")
+    ledger.confirm(
+        worker,
+        b_final,
+        True,
+        confirmation_source={
+            "utterance_id": ack_final["utterance_id"],
+            "audio_sha256": ack_final["audio_sha256"],
+        },
+    )
+    assert ledger.state(worker) == ("IDLE", {})
+    rows = ledger.entries(worker)
+    assert len(rows) == 2
+    assert ledger.integrity(worker)["head"] != head_before
+    assert ledger.integrity(worker)["status"] == "OK"
+    newest = rows[0]
+    assert [(s["utterance_id"], s["role"]) for s in newest["sources"]] == [
+        ("stmt-1", "STATEMENT"),
+        ("ack-id", "IDENTITY_CONFIRMATION"),
+        ("ack-plaus", "PLAUSIBILITY_CONFIRMATION"),
+        ("ack-dup", "DUPLICATE_CONFIRMATION"),
+        ("ack-final", "CONFIRMATION"),
+    ]
+
+
+def test_acknowledged_duplicate_aging_out_of_window_before_final_yes_still_commits(ledger_ctx):
+    ledger, worker, clock = ledger_ctx
+    with ledger.transaction() as conn:
+        conn.execute(
+            insert(employers).values(
+                id="emp-sharma",
+                worker_id=worker,
+                name="शर्मा जी",
+                name_norm="शर्मा जी",
+                created_at=(clock[0] - timedelta(minutes=20)).isoformat(),
+            )
+        )
+    s1 = record_clip(ledger, worker, "आज शर्मा जी के यहाँ काम किया पाँच सौ दिहाड़ी", "s1")
+    b1 = ledger.prepare(
+        worker,
+        parse("आज शर्मा जी के यहाँ काम किया पाँच सौ दिहाड़ी", employers=["शर्मा जी"], today=clock[0].date()).ops,
+        s1["audio_sha256"],
+        s1["utterance_id"],
+        sources=[s1],
+    )
+    ledger.confirm(worker, b1, True)
+
+    # 8 minutes later (inside 10-min duplicate window), prepare repeat -> triggers DUPLICATE
+    clock[0] += timedelta(minutes=8)
+    s2 = record_clip(ledger, worker, "आज शर्मा जी के यहाँ काम किया पाँच सौ दिहाड़ी", "s2")
+    b2 = ledger.prepare(
+        worker,
+        parse("आज शर्मा जी के यहाँ काम किया पाँच सौ दिहाड़ी", employers=["शर्मा जी"], today=clock[0].date()).ops,
+        s2["audio_sha256"],
+        s2["utterance_id"],
+        sources=[s2],
+    )
+    assert ledger.state(worker)[1]["stage"] == "DUPLICATE"
+    ledger.confirm(worker, b2, True)
+    final_batch = ledger.state(worker)[1]["batch_id"]
+
+    # Advance 3 more minutes (total 11 minutes > 10-min duplicate window, still within 5-min pending expiry)
+    clock[0] += timedelta(minutes=3)
+    ledger.confirm(worker, final_batch, True)
+    assert len(ledger.entries(worker)) == 2
+    assert ledger.integrity(worker)["status"] == "OK"
+
+
+def test_changed_policy_or_concurrent_duplicate_or_balance_change_fails_closed(ledger_ctx):
+    ledger, worker, clock = ledger_ctx
+    with ledger.transaction() as conn:
+        conn.execute(
+            insert(employers).values(
+                id="emp-sharma",
+                worker_id=worker,
+                name="शर्मा जी",
+                name_norm="शर्मा जी",
+                created_at=(clock[0] - timedelta(minutes=20)).isoformat(),
+            )
+        )
+        row = dict(
+            id="seed-work",
+            worker_id=worker,
+            employer_id="emp-sharma",
+            utterance_id=None,
+            kind="WORK",
+            work_date="2026-10-28",
+            days=1.0,
+            rate_inr=500,
+            amount_inr=500,
+            voids_entry_id=None,
+            audio_sha256="",
+            prev_hash="0" * 64,
+            created_at=(clock[0] - timedelta(minutes=15)).isoformat(),
+        )
+        row["entry_hash"] = entry_hash(row)
+        conn.execute(insert(entries).values(**row))
+
+    # 1. Prepare payment of 400 (opening 500 -> no overpayment)
+    text = "आज शर्मा जी से चार सौ मिले"
+    s1 = record_clip(ledger, worker, text, "pay-400")
+    b_final = ledger.prepare(
+        worker,
+        parse(text, employers=["शर्मा जी"], today=clock[0].date()).ops,
+        s1["audio_sha256"],
+        s1["utterance_id"],
+        sources=[s1],
+    )
+    assert ledger.state(worker)[1]["stage"] == "FINAL"
+    head_before = ledger.integrity(worker)["head"]
+
+    # Policy change before final confirm fails closed
+    stricter = Ledger(str(ledger.engine.url), gate_policy=GatePolicy(max_payment_inr=300))
+    try:
+        with pytest.raises(ValueError, match="gate_policy_changed"):
+            stricter.confirm(worker, b_final, True)
+    finally:
+        stricter.engine.dispose()
+    assert len(ledger.entries(worker)) == 1 and ledger.integrity(worker)["head"] == head_before
+
+    # Concurrent payment of 300 reduces balance to 200 -> 400 now requires PLAUSIBILITY overpayment ack
+    with ledger.transaction() as conn:
+        row2 = dict(
+            id="concurrent-pay",
+            worker_id=worker,
+            employer_id="emp-sharma",
+            utterance_id=None,
+            kind="PAYMENT",
+            work_date="2026-10-28",
+            days=None,
+            rate_inr=None,
+            amount_inr=300,
+            voids_entry_id=None,
+            audio_sha256="",
+            prev_hash=head_before,
+            created_at=clock[0].isoformat(),
+        )
+        row2["entry_hash"] = entry_hash(row2)
+        conn.execute(insert(entries).values(**row2))
+    head_after_concurrent = ledger.integrity(worker)["head"]
+
+    with pytest.raises(ValueError, match="plausibility_acknowledgement_required"):
+        ledger.confirm(worker, b_final, True)
+    assert len(ledger.entries(worker)) == 2
+    assert ledger.integrity(worker)["head"] == head_after_concurrent
+
+
+@pytest.mark.parametrize(
+    "tamper_kind",
+    [
+        "cross_worker_audit",
+        "modified_stage_reasons",
+        "modified_matched_ids",
+        "cross_worker_source",
+        "malformed_stage_acks",
+    ],
+)
+def test_forged_or_cross_worker_stage_bindings_rejected(ledger_ctx, tamper_kind):
+    ledger, worker, clock = ledger_ctx
+    other, _ = ledger.create_profile()
+    with ledger.transaction() as conn:
+        conn.execute(
+            insert(employers).values(
+                id="emp-sharma",
+                worker_id=worker,
+                name="शर्मा जी",
+                name_norm="शर्मा जी",
+                created_at=(clock[0] - timedelta(minutes=20)).isoformat(),
+            )
+        )
+    seed_b = ledger.prepare(
+        worker,
+        [{"kind": "WORK", "employer": "शर्मा जी", "date": "2026-10-28", "days": 1, "rate_inr": 5000}],
+    )
+    ledger.confirm(worker, seed_b, True)
+    clock[0] += timedelta(minutes=1)
+
+    text = "आज शर्मा जी के यहाँ काम किया पाँच हज़ार दिहाड़ी"
+    s1 = record_clip(ledger, worker, text, "s-main")
+    b_plaus = ledger.prepare(
+        worker,
+        parse(text, employers=["शर्मा जी"], today=clock[0].date()).ops,
+        s1["audio_sha256"],
+        s1["utterance_id"],
+        sources=[s1],
+    )
+    assert ledger.state(worker)[1]["stage"] == "PLAUSIBILITY"
+
+    if tamper_kind == "cross_worker_source":
+        foreign_clip = record_clip(ledger, other, "हाँ", "foreign-yes")
+        with pytest.raises(ValueError):
+            ledger.confirm(
+                worker,
+                b_plaus,
+                True,
+                confirmation_source={
+                    "utterance_id": foreign_clip["utterance_id"],
+                    "audio_sha256": foreign_clip["audio_sha256"],
+                },
+            )
+        assert len(ledger.entries(worker)) == 1
+        return
+
+    ledger.confirm(worker, b_plaus, True)
+    b_dup = ledger.state(worker)[1]["batch_id"]
+    ledger.confirm(worker, b_dup, True)
+    state, payload = ledger.state(worker)
+    assert state == "AWAITING_CONFIRM" and payload["stage"] == "FINAL"
+
+    with ledger.transaction() as conn:
+        if tamper_kind == "cross_worker_audit":
+            conn.execute(
+                update(audit)
+                .where(audit.c.id == payload["stage_acks"]["PLAUSIBILITY"])
+                .values(worker_id=other)
+            )
+        elif tamper_kind == "modified_stage_reasons":
+            row = conn.execute(
+                select(audit.c.detail_json).where(audit.c.id == payload["stage_acks"]["PLAUSIBILITY"])
+            ).first()
+            detail = json.loads(row.detail_json)
+            detail["stage_reasons"][0]["rate_inr"] = 4000
+            conn.execute(
+                update(audit)
+                .where(audit.c.id == payload["stage_acks"]["PLAUSIBILITY"])
+                .values(detail_json=json.dumps(detail))
+            )
+        elif tamper_kind == "modified_matched_ids":
+            row = conn.execute(
+                select(audit.c.detail_json).where(audit.c.id == payload["stage_acks"]["DUPLICATE"])
+            ).first()
+            detail = json.loads(row.detail_json)
+            detail["stage_reasons"][0]["matched_entry_ids"] = ["forged-id"]
+            conn.execute(
+                update(audit)
+                .where(audit.c.id == payload["stage_acks"]["DUPLICATE"])
+                .values(detail_json=json.dumps(detail))
+            )
+        elif tamper_kind == "malformed_stage_acks":
+            payload["stage_acks"] = ["not-a-dict"]
+            conn.execute(
+                update(conversation)
+                .where(conversation.c.worker_id == worker)
+                .values(payload_json=json.dumps(payload))
+            )
+
+    with pytest.raises(ValueError):
+        ledger.confirm(worker, payload["batch_id"], True)
+    assert len(ledger.entries(worker)) == 1
+
+
+@pytest.mark.parametrize("mode", ["button", "voice"])
+@pytest.mark.parametrize("reject_at", ["IDENTITY", "PLAUSIBILITY", "DUPLICATE", "FINAL", "COMMIT"])
+def test_api_every_stage_rejection_parity_restart_retention_and_purge(tmp_path, clock, mode, reject_at):
+    manifest = tmp_path / "api_gates.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "fuzzy_high.wav": {"verbatim": "आज सुरेश कमल के यहाँ काम किया पाँच हज़ार दिहाड़ी"},
+                "yes.wav": {"verbatim": "हाँ"},
+                "galat.wav": {"verbatim": "गलत"},
+                "bal.wav": {"verbatim": "सुरेश कुमार का कितना बाकी है"},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    cfg = Settings(
+        _env_file=None,
+        gnani_mock=True,
+        mock_manifest=manifest,
+        data_dir=tmp_path,
+        db_url=f"sqlite:///{tmp_path / 'api_gates.db'}",
+    )
+    with TestClient(main.create_app(cfg)) as client:
+        prof = client.post("/api/profile", json={}).json()
+        worker_id = prof["worker_id"]
+        headers = {"Authorization": f"Bearer {prof['token']}"}
+        ledger = client.app.state.ledger
+
+        with ledger.transaction() as conn:
+            conn.execute(
+                insert(employers).values(
+                    id="emp-suresh",
+                    worker_id=worker_id,
+                    name="सुरेश कुमार",
+                    name_norm="सुरेश कुमार",
+                    created_at=(clock[0] - timedelta(minutes=10)).isoformat(),
+                )
+            )
+        seed_b = ledger.prepare(
+            worker_id,
+            [{"kind": "WORK", "employer": "सुरेश कुमार", "date": "2026-10-28", "days": 1, "rate_inr": 5000}],
+        )
+        ledger.confirm(worker_id, seed_b, True)
+        clock[0] += timedelta(minutes=1)
+
+        def send_wav(name, seed=0):
+            res = client.post(
+                "/api/utterance",
+                headers=headers,
+                files={"audio": (f"{name}.wav", clip(seed), "audio/wav")},
+            )
+            assert res.status_code == 200, res.text
+            return res.json()
+
+        def step(turn, answer="yes", seed=0):
+            if mode == "button":
+                res = client.post(
+                    "/api/confirm",
+                    headers=headers,
+                    json={"batch_id": turn["batch_id"], "answer": answer},
+                )
+                assert res.status_code == 200, res.text
+                return res.json()
+            return send_wav("yes" if answer == "yes" else "galat", seed=seed)
+
+        t1 = send_wav("fuzzy_high", seed=1)
+        assert t1["confirmation_stage"] == "IDENTITY"
+        if reject_at == "IDENTITY":
+            r = step(t1, "no", seed=2)
+            assert r["state"] == "REJECTED"
+            assert len(client.get("/api/ledger", headers=headers).json()) == 1
+            return
+
+        t2 = step(t1, "yes", seed=2)
+        assert t2["confirmation_stage"] == "PLAUSIBILITY"
+        assert t2["reply_text"] == "पाँच हज़ार रुपये की दिहाड़ी? पक्का?"
+        if reject_at == "PLAUSIBILITY":
+            r = step(t2, "no", seed=3)
+            assert r["state"] == "REJECTED"
+            assert len(client.get("/api/ledger", headers=headers).json()) == 1
+            return
+
+        t3 = step(t2, "yes", seed=3)
+        assert t3["confirmation_stage"] == "DUPLICATE"
+        assert t3["reply_text"] == "यह पहले ही लिखा है। फिर से जोड़ूँ?"
+        if reject_at == "DUPLICATE":
+            r = step(t3, "no", seed=4)
+            assert r["state"] == "REJECTED"
+            assert len(client.get("/api/ledger", headers=headers).json()) == 1
+            return
+
+        t4 = step(t3, "yes", seed=4)
+        assert t4["confirmation_stage"] == "FINAL"
+        assert "पक्का?" not in t4["reply_text"]
+        if reject_at == "FINAL":
+            r = step(t4, "no", seed=5)
+            assert r["state"] == "REJECTED"
+            assert len(client.get("/api/ledger", headers=headers).json()) == 1
+            return
+
+        # Verify survival across Ledger restart before final commit
+        restarted_ledger = Ledger(str(ledger.engine.url), gate_policy=cfg.gate_policy())
+        try:
+            assert restarted_ledger.state(worker_id)[1]["stage"] == "FINAL"
+        finally:
+            restarted_ledger.engine.dispose()
+
+        t5 = step(t4, "yes", seed=5)
+        assert t5["state"] == "COMMITTED"
+        entries_list = client.get("/api/ledger", headers=headers).json()
+        assert len(entries_list) == 2
+        if mode == "voice":
+            roles = [s["role"] for s in entries_list[0]["sources"]]
+            assert roles == [
+                "STATEMENT",
+                "IDENTITY_CONFIRMATION",
+                "PLAUSIBILITY_CONFIRMATION",
+                "DUPLICATE_CONFIRMATION",
+                "CONFIRMATION",
+            ]
+            assert len({s["utterance_id"] for s in entries_list[0]["sources"]}) == 5
+
+        # Next unrelated turn (balance query) works cleanly
+        bal = send_wav("bal", seed=6)
+        assert bal["state"] == "ANSWERED"
+        assert bal["balance_snapshot"][0]["balance_inr"] == 10000
+
+        # Retention preserves exported evidence and chain integrity; purge removes all links
+        head = ledger.integrity(worker_id)["head"]
+        with ledger.transaction() as conn:
+            conn.execute(
+                update(utterances)
+                .where(utterances.c.worker_id == worker_id)
+                .values(created_at=(clock[0] - timedelta(days=31)).isoformat())
+            )
+        removed = cleanup_audio(ledger, tmp_path, 30)
+        assert removed >= 2
+        exported = client.get("/api/export.json", headers=headers).json()
+        assert len(exported["entries"]) == 2
+        assert ledger.integrity(worker_id)["head"] == head
+        assert client.delete("/api/me", headers=headers).status_code == 204
+        with ledger.engine.connect() as conn:
+            assert conn.execute(select(entry_sources).where(entry_sources.c.worker_id == worker_id)).all() == []
+
+```
+
+---
+
+### 4.2 Complete Diffs for Existing Tests Repeating Entries or Triggering Gates (UNRUN)
+
+1. **`backend/tests/test_api.py` (`test_large_total_readback_cannot_turn_a_successful_commit_into_conflict`):**
+* **Why:** Speaks a daily rate of `50,00,00,000` (`> 3,000`), which triggers `PLAUSIBILITY` after `IDENTITY` and before `FINAL`.
+
+
+
+
+2. **`backend/tests/test_employer_api.py` (`test_explicit_different_name_never_uses_sole_known_employer` & `test_fuzzy_matches_use_canonical_employer_and_required_stage`):**
+* **Why:** Both tests commit a `WORK` entry for `शर्मा जी` (`1 day, 500 rate`) and immediately upload a second `WORK` utterance for `शर्मा जी` (`1 day, 500 rate`) on the same date within seconds. Under G6 duplicate detection, the second utterance triggers `stage == "DUPLICATE"` before `FINAL`.
+
+
+* In `test_explicit_different_name_never_uses_sole_known_employer`, `known = upload(client, "work.wav")` enters `confirmation_stage == "DUPLICATE"` (which is then replaced by `other.wav`).
+
+
+* In `test_fuzzy_matches_use_canonical_employer_and_required_stage`, `candidate.wav` transitions `IDENTITY` $\to$ `DUPLICATE` $\to$ `FINAL` $\to$ `COMMITTED`, and `auto.wav` transitions `DUPLICATE` $\to$ `FINAL` $\to$ `COMMITTED`.
+
+
+
+
+3. **`backend/tests/test_ledger_validation.py` (`test_add_state_cannot_be_switched_to_undo_by_injecting_target`):**
+* **Why:** Uses internal source-free `ledger.prepare(worker, [work()])`, which stays in `stage="FINAL"` because interactive speech stages (`IDENTITY`, `PLAUSIBILITY`, `DUPLICATE`) apply only to speech-backed batches (`is_speech=True`). No change is required in `test_ledger_validation.py`.
+
+
+
+
+
+```diff
+--- a/backend/tests/test_api.py
++++ b/backend/tests/test_api.py
+@@ -208,7 +208,13 @@
+     result = client.post(
+         "/api/utterance", headers=headers, files={"audio": ("large.wav", wav_bytes(), "audio/wav")}
+     ).json()
+     assert result["state"] == "AWAITING_CONFIRM", result
+-    result = acknowledge_identity(client, headers, result)
++    assert result["confirmation_stage"] == "IDENTITY"
++    result = client.post(
++        "/api/confirm", headers=headers, json={"batch_id": result["batch_id"], "answer": "yes"}
++    ).json()
++    assert result["confirmation_stage"] == "PLAUSIBILITY"
++    result = client.post(
++        "/api/confirm", headers=headers, json={"batch_id": result["batch_id"], "answer": "yes"}
++    ).json()
++    assert result["confirmation_stage"] == "FINAL"
+     response = client.post(
+         "/api/confirm", headers=headers, json={"batch_id": result["batch_id"], "answer": "yes"}
+     )
+
+```
+
+```diff
+--- a/backend/tests/test_employer_api.py
++++ b/backend/tests/test_employer_api.py
+@@ -115,14 +115,14 @@
+ def test_explicit_different_name_never_uses_sole_known_employer(client):
+     first = upload(client, "work.wav")
+     final = answer(client, first).json()
+     assert answer(client, final).json()["state"] == "COMMITTED"
+     known = upload(client, "work.wav")
+-    assert known["confirmation_stage"] == "FINAL"
++    assert known["confirmation_stage"] == "DUPLICATE"
+     other = upload(client, "other.wav")
+     assert other["confirmation_stage"] == "IDENTITY"
+     assert "गुप्ता" in other["reply_text"]
+     assert len(client.get("/api/employers").json()) == 1
+     assert answer(client, known).status_code == 409
+ 
+ 
+-@pytest.mark.parametrize("clip,stage", [("candidate.wav", "IDENTITY"), ("auto.wav", "FINAL")])
++@pytest.mark.parametrize("clip,stage", [("candidate.wav", "IDENTITY"), ("auto.wav", "DUPLICATE")])
+ def test_fuzzy_matches_use_canonical_employer_and_required_stage(client, clip, stage):
+     ledger = client.app.state.ledger
+     worker = ledger.authenticate(client.headers["Authorization"].split()[1])
+@@ -137,6 +137,10 @@
+     assert proposal["ops_preview"][0]["employer"] == "शर्मा जी"
+     if stage == "IDENTITY":
+         proposal = answer(client, proposal).json()
++        assert proposal["confirmation_stage"] == "DUPLICATE"
+         assert len(ledger.entries(worker)) == 1
++    proposal = answer(client, proposal).json()
++    assert proposal["confirmation_stage"] == "FINAL"
++    assert len(ledger.entries(worker)) == 1
+     assert answer(client, proposal).json()["state"] == "COMMITTED"
+     assert {entry["employer_id"] for entry in ledger.entries(worker)} == {employer_id}
+     assert len(ledger.employers(worker)) == 1
+
+```
+
+---
+
+## 5. Coordinator Integration Checklist
+
+* **Preserved Features & Schema:**
+* Zero new dependencies and zero SQLite schema changes.
+
+
+* `UTTERANCE_RETRY_LIMIT`, `utterances.retry_count` migration, conditional SQLite retry reservation, `ProfileLocks`, post-lock profile-existence check, `cleanup_tts_cache`, and 5-minute TTL cache reuse margin in `gnani/tts.py` are preserved without modification.
+
+
+* Canonical `entries` columns and `entry_hash()` in `backend/app/ledger/hashchain.py` are untouched.
+
+
+
+
+* **Deliberate Deviations:** None. Both `PAYMENT` and `ADVANCE` participate in the aggregate per-employer overpayment check without clamping zero/negative balances, and G6 matches active entries on `(employer_id, work_date, amount_inr)` within `0 <= age <= 600s` plus intra-batch identical operations.
+
+
+* **Coordinator Verification Commands (UNRUN):**
+* `.venv/Scripts/python.exe -m pytest backend/tests -q --basetemp=data/pytest-part2` (**UNRUN**)
+* `.venv/Scripts/python.exe -m ruff check backend scripts eval` (**UNRUN**)
+* `npm --prefix frontend run build` (**UNRUN**)## 1. Refreshed Snapshot Acknowledgement
+
+
+* **Git Base & Snapshot Fingerprint:** `5cafb1812deac2a9bc9c66ad41c94b3aa5880e06`, snapshot fingerprint `b6bd09028cdbd03c285656b1c4902da1bf3d9ea6fd0fd0ff711dafb987f51b18`.
+
+
+* **Supplied-File Hashes Used:** All 51 files in `PART2_FOLLOWUP_UPLOAD.md` match the snapshot inventory, including the newly added persistent retry limit files:
+
+
+* `.env.example` (`34c3fb82537d7cc826b9087a10fa5ad2b68360913c9bb5819ce03540ff4a38ea`)
+
+
+* `backend/app/config.py` (`90c6e8e1c64ad2236bda5f93b90f6026d8d9eafe48e69d5e06b197403d48e996`)
+
+
+* `backend/app/ledger/migrations.py` (`48a48f17512471a57acffa05d48bddfb5b61335331e8d1339fffed52108fa531`)
+
+
+* `backend/app/ledger/models.py` (`8d1186ec4b44138c627f93a7189e285ef20ae6ba6e42818b5240525a328cba6a`)
+
+
+* `backend/app/ledger/provenance.py` (`32216fbd3a6a57070582281e367bbb4ade51b82e61b246e5f20e40b65b614795`)
+
+
+* `backend/app/ledger/service.py` (`f65e6746ba81cc212bae177b10bba4295bf596cb3211cdf5e6287a36048fd96e`)
+
+
+* `backend/app/main.py` (`2251428f265447e507202815b2f5d6effe971f12b7f8e3354669f8caba62911c`)
+
+
+* `backend/app/nlu/templates_hi.py` (`d9ad8a71cdfee24fb7c7a7987f30b7a2bb7254becfc351f6c2fd414b4e172c8c`)
+
+
+* `backend/tests/test_retry_limits.py` (`9310fc8778c81ff948c1451befda3cf90acfe47bd1b01aaa197aa80439f35577`)
+
+
+* `docs/changes/retry-limits.md` (`10c6fbe54c4a2d6607666edd4f112d655592c83f7ed8b20f885a0773815f086f`)
+
+
+
+
+* **Missing Context:** None. All 51 files are present in full.
+
+
+* **Triage Blockers Addressed (`AGENT1_ROUND2_PART2_TRIAGE.md`):**
+1. **Exact Source-Prefix & Extension Binding:** Each stage transition (`IDENTITY`, `PLAUSIBILITY`, `DUPLICATE`) now records `prior_sources` (the exact source list before the stage), `confirmation_method` (`"button"` or `"voice"`), `confirmation_source` (`None` for button, or the exact `source(utterance_id, audio_sha256, role)` dict for voice), and `stage_sources` (`prior_sources` for button, or `[*prior_sources, confirmation_source]` for voice). At every transition and at `FINAL` confirmation, `_verify_stage_chain` enforces that:
+
+
+* Stage 0's `prior_sources == numeric_sources(payload["sources"])`,
+
+
+* For every stage `i`, `stage_sources == prior_sources + ([confirmation_source] if confirmation_method == "voice" else [])`,
+
+
+* For every stage `i > 0`, `stage[i].prior_sources == stage[i-1].stage_sources`, and
+
+
+* The last acknowledged stage's `stage_sources == payload["sources"]` (exact list equality at the chain tail—no unrecorded trailing clip can ever be smuggled in after a button or voice acknowledgement).
+
+
+
+
+2. **Settings Boolean Rejection Before Coercion:** `Settings` uses `@field_validator(..., mode="before")` on `plausibility_min_rate_inr`, `plausibility_max_rate_inr`, `plausibility_min_days`, `plausibility_max_days`, `plausibility_max_payment_inr`, and `duplicate_window_seconds` to reject `bool` (`isinstance(v, bool)`) and non-numeric strings (`"true"`, `"false"`) before Pydantic coerces `True -> 1` or `1.0`, while still parsing valid environment-variable numeric strings (`"100"`, `"0.5"`, `"31.0"`).
+
+
+3. **Single-Employer Policy Enforcement & Multi-Employer Map Support:** `evaluate_gates` explicitly rejects mixed normalized employer names in `ops` (`len({normalize(op.employer) for op in ops}) > 1`) when a single `employer_id` is supplied (`ValueError("mixed_employers_with_single_id")`), and supports an explicit `employer_ids_by_norm: Mapping[str, str | None]` map so each operation group resolves its own employer ID, opening balance, and active duplicate history without ever attributing Employer Alpha's balance or history to Employer Beta.
+
+
+4. **Complete Adversarial Regression Suite (`backend/tests/test_gates.py`):** Includes button-ack + injected `IDENTITY_CONFIRMATION` / `PLAUSIBILITY_CONFIRMATION` / `DUPLICATE_CONFIRMATION` clip rejection, Settings boolean rejection + env-string acceptance, mixed-employer isolation, forged/missing/changed audit rows, changed policy, concurrent balance/history change after stage acknowledgement, duplicate window aging to zero after duplicate acknowledgement, server restart and expiry at every stage, `गलत` and `no` at every stage, voice/button parity, and audio retention/export/purge with the new source roles.
+
+
+5. **Existing Repeat-Entry Test Updates:** Updates `backend/tests/test_employer_api.py` (`test_explicit_different_name_never_uses_sole_known_employer` and `test_fuzzy_matches_use_canonical_employer_and_required_stage`) where an identical 500-rupee work entry for `"शर्मा जी"` is repeated within 10 minutes (`DUPLICATE` stage), plus `backend/tests/test_api.py` (`test_large_total_readback_cannot_turn_a_successful_commit_into_conflict`).
+
+
+
+
+
+---
+
+## 2. Corrected Binding and Policy Contracts
+
+### 2.1 Pure Gate Policy & Multi-Employer Resolution Contract (`backend/app/ledger/gates.py`)
+
+* **`GatePolicy`:**
+* `min_rate_inr: int = 100`, `max_rate_inr: int = 3000` (`1 <= min_rate_inr <= max_rate_inr <= MAX_SQLITE_INTEGER`, strict `int`, `bool` rejected).
+
+
+* `min_days: float = 0.5`, `max_days: float = 31.0` (`0.5 <= min_days <= max_days`, finite half-day increments, `bool` rejected).
+
+
+* `max_payment_inr: int = 100000` (`>= 1`, strict `int`, `bool` rejected).
+
+
+* `duplicate_window_seconds: int = 600` (`>= 1`, strict `int`, `bool` rejected).
+
+
+
+
+* **`evaluate_gates(ops, *, policy, employer_id=None, employer_ids_by_norm=None, employer_balances, active_entries, current_time) -> GateEvaluation`:**
+* **Employer-ID Resolution & Mixed-Employer Guard:**
+* Collects distinct normalized employer names `distinct_norms = {normalize(op.employer) for op in ops}`.
+
+
+* If `employer_id is not None` and `len(distinct_norms) > 1`, raises `ValueError("mixed_employers_with_single_id")` so a single resolved employer ID can never supply the opening balance or duplicate history for a second employer.
+
+
+* For each normalized employer `norm_emp`, resolves `emp_id` from `employer_ids_by_norm[norm_emp]` if `employer_ids_by_norm` is provided, else `employer_id` (which is guaranteed to apply to at most one employer).
+
+
+
+
+* **G3 Overpayment:** For each employer group `(norm_emp, display_emp, emp_id)`:
+* `opening_balance` is looked up strictly for that employer (`employer_balances[emp_id]` if `emp_id` is in `employer_balances`, else `employer_balances.get(norm_emp, employer_balances.get(display_emp, 0))`).
+
+
+* `batch_earnings = sum(op.amount_inr for op in emp_ops if op.kind == "WORK")`.
+
+
+* `batch_receipts = sum(op.amount_inr for op in emp_ops if op.kind in {"PAYMENT", "ADVANCE"})`.
+
+
+* `available_balance = opening_balance + batch_earnings` (never clamped to `0`).
+
+
+* If `batch_receipts > 0 and batch_receipts > available_balance`, appends `{"code": "overpayment", "employer_id": emp_id, "employer": display_emp, "opening_balance_inr": opening_balance, "batch_earnings_inr": batch_earnings, "available_balance_inr": available_balance, "receipts_inr": batch_receipts}`.
+
+
+
+
+* **G6 Duplicate Detection:**
+* **Historical Duplicate:** For each operation `op` at `op_index` whose resolved `emp_id` is not `None`, finds all `entry` in `active_entries` where `entry["employer_id"] == emp_id`, `entry["work_date"] == op.work_date`, `entry["amount_inr"] == op.amount_inr`, and `0.0 <= (current_ist - source_time(entry["created_at"])).total_seconds() <= policy.duplicate_window_seconds`.
+
+
+* **Intra-Batch Duplicate:** Checks repeated `(normalize(op.employer), op.kind, op.work_date, op.amount_inr)` within `ops`.
+
+
+
+
+
+
+
+### 2.2 Exact Source-Prefix, Extension, and Tail-Equality Contract (`_stage_binding` & `_verify_stage_chain`)
+
+For every non-final stage confirmation (`IDENTITY`, `PLAUSIBILITY`, `DUPLICATE`), `Ledger.confirm` records an authoritative `audit_log` row (`event="{STAGE}_ACKNOWLEDGED"`) with `detail_json`:
+
+```json
+{
+  "worker_id": "<worker>",
+  "stage": "IDENTITY | PLAUSIBILITY | DUPLICATE",
+  "consumed_batch_id": "<batch_id_of_this_stage>",
+  "next_batch_id": "<fresh_batch_id_of_successor_stage>",
+  "next_stage": "PLAUSIBILITY | DUPLICATE | FINAL",
+  "confirmation_method": "button | voice",
+  "confirmation_source": null | {"utterance_id": "...", "audio_sha256": "...", "role": "<STAGE>_CONFIRMATION"},
+  "prior_sources": [ ... ],
+  "stage_sources": [ ... ],
+  "numeric_sources": [ ... ],
+  "ops": [ ... ],
+  "identity_decision": { ... },
+  "input_mode": "speech",
+  "gate_policy": { ... },
+  "stage_reasons": ...
+}
+
+```
+
+At every subsequent stage and at `FINAL` commit inside `BEGIN IMMEDIATE`, `_verify_stage_chain` verifies:
+
+1. **No Unacknowledged Required Stages:** Every stage in `required_now` that precedes `target_stage` is present in `stage_acks`.
+
+
+2. **Exact Source Transition Equation:**
+* Let `expected_sources = numeric_sources(payload["sources"])`.
+
+
+* Iterate through the ordered acknowledged stages `(ack_stage, detail)` in `records`:
+* `detail["prior_sources"] == expected_sources`.
+
+
+* If `detail["confirmation_method"] == "button"`: `detail["confirmation_source"] is None` and `detail["stage_sources"] == expected_sources`.
+
+
+* If `detail["confirmation_method"] == "voice"`: `detail["confirmation_source"]` is a valid source dict with `role == STAGE_SOURCE_ROLES[ack_stage]`, and `detail["stage_sources"] == [*expected_sources, detail["confirmation_source"]]`.
+
+
+* Advance `expected_sources = detail["stage_sources"]`.
+
+
+
+
+* **Exact Chain-Tail Equality:** After the loop over all acknowledged stages preceding `target_stage`, `expected_sources == payload["sources"]`.
+
+
+* Consequently, every single stage-confirmation clip in `payload["sources"]` is accounted for **1-to-1** by its own authoritative `audit_log` row with `confirmation_method == "voice"`. Appending an owned positive clip as `IDENTITY_CONFIRMATION` (or `PLAUSIBILITY_CONFIRMATION` / `DUPLICATE_CONFIRMATION`) after a button acknowledgement causes `expected_sources == payload["sources"]` to fail immediately.
+
+
+
+
+
+---
+
+## 3. Implementation
+
+### 3.1 New Module: `backend/app/ledger/gates.py`
+
+```python
+"""Pure configurable G3 plausibility/overpayment and G6 duplicate policy evaluation."""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from app.nlu.grounding import source_time
+from app.nlu.normalize import normalize
+
+from .validation import MAX_SQLITE_INTEGER, ValidatedOperation
+
+
+def _strict_positive_int(value: object, name: str) -> int:
+    if type(value) is not int or not 1 <= value <= MAX_SQLITE_INTEGER:
+        raise ValueError(f"invalid_{name}")
+    return value
+
+
+def _strict_half_days(value: object, name: str) -> float:
+    if type(value) not in {int, float}:
+        raise ValueError(f"invalid_{name}")
+    try:
+        days = float(value)
+        dec = Decimal(str(value))
+    except Exception as exc:
+        raise ValueError(f"invalid_{name}") from exc
+    if not dec.is_finite() or days < 0.5 or Decimal(str(days)) != dec:
+        raise ValueError(f"invalid_{name}")
+    half_days = dec * 2
+    if half_days != half_days.to_integral_value():
+        raise ValueError(f"invalid_{name}")
+    return days
+
+
+@dataclass(frozen=True)
+class GatePolicy:
+    min_rate_inr: int = 100
+    max_rate_inr: int = 3000
+    min_days: float = 0.5
+    max_days: float = 31.0
+    max_payment_inr: int = 100000
+    duplicate_window_seconds: int = 600
+
+    def __post_init__(self):
+        min_rate = _strict_positive_int(self.min_rate_inr, "min_rate_inr")
+        max_rate = _strict_positive_int(self.max_rate_inr, "max_rate_inr")
+        if min_rate > max_rate:
+            raise ValueError("invalid_rate_bounds")
+        min_d = _strict_half_days(self.min_days, "min_days")
+        max_d = _strict_half_days(self.max_days, "max_days")
+        if min_d > max_d:
+            raise ValueError("invalid_days_bounds")
+        _strict_positive_int(self.max_payment_inr, "max_payment_inr")
+        _strict_positive_int(self.duplicate_window_seconds, "duplicate_window_seconds")
+        object.__setattr__(self, "min_days", min_d)
+        object.__setattr__(self, "max_days", max_d)
+
+    def to_dict(self) -> dict[str, int | float]:
+        return dict(
+            min_rate_inr=self.min_rate_inr,
+            max_rate_inr=self.max_rate_inr,
+            min_days=self.min_days,
+            max_days=self.max_days,
+            max_payment_inr=self.max_payment_inr,
+            duplicate_window_seconds=self.duplicate_window_seconds,
+        )
+
+
+@dataclass(frozen=True)
+class GateEvaluation:
+    plausibility_reasons: tuple[dict[str, Any], ...] = ()
+    duplicate_reasons: tuple[dict[str, Any], ...] = ()
+
+    @property
+    def needs_plausibility(self) -> bool:
+        return bool(self.plausibility_reasons)
+
+    @property
+    def needs_duplicate(self) -> bool:
+        return bool(self.duplicate_reasons)
+
+
+def evaluate_gates(
+    ops: Sequence[ValidatedOperation],
+    *,
+    policy: GatePolicy,
+    employer_id: str | None = None,
+    employer_ids_by_norm: Mapping[str, str | None] | None = None,
+    employer_balances: Mapping[str, int],
+    active_entries: Sequence[Mapping[str, Any]],
+    current_time: datetime,
+) -> GateEvaluation:
+    """
+    Evaluate G3 plausibility (rate, duration, payment ceiling, per-employer overpayment)
+    and G6 duplicate protection (active history within window + intra-batch identical ops).
+    Pure function: never queries or mutates the database.
+    """
+    if not isinstance(policy, GatePolicy):
+        raise ValueError("invalid_gate_policy")
+    current_ist = source_time(current_time.isoformat()) if isinstance(current_time, datetime) else None
+    if current_ist is None:
+        raise ValueError("invalid_current_time")
+
+    grouped_employers: list[tuple[str, str]] = []
+    seen_norms: set[str] = set()
+    for op in ops:
+        norm_emp = normalize(op.employer)
+        if norm_emp not in seen_norms:
+            seen_norms.add(norm_emp)
+            grouped_employers.append((norm_emp, op.employer))
+
+    if employer_id is not None and len(grouped_employers) > 1:
+        raise ValueError("mixed_employers_with_single_id")
+
+    def resolve_id_for_norm(norm_emp: str) -> str | None:
+        if employer_ids_by_norm is not None and norm_emp in employer_ids_by_norm:
+            return employer_ids_by_norm[norm_emp]
+        if len(grouped_employers) == 1:
+            return employer_id
+        return None
+
+    plausibility: list[dict[str, Any]] = []
+    duplicates: list[dict[str, Any]] = []
+
+    # 1. Per-operation G3 rate, duration, and single-receipt amount checks in operation order.
+    for index, op in enumerate(ops):
+        if op.kind == "WORK":
+            if op.rate_inr is not None and not (policy.min_rate_inr <= op.rate_inr <= policy.max_rate_inr):
+                plausibility.append(
+                    dict(
+                        code="rate_out_of_bounds",
+                        op_index=index,
+                        employer=op.employer,
+                        rate_inr=op.rate_inr,
+                    )
+                )
+            if op.days is not None and not (policy.min_days <= op.days <= policy.max_days):
+                plausibility.append(
+                    dict(
+                        code="days_out_of_bounds",
+                        op_index=index,
+                        employer=op.employer,
+                        days=op.days,
+                    )
+                )
+        else:
+            if op.amount_inr > policy.max_payment_inr:
+                plausibility.append(
+                    dict(
+                        code="payment_exceeds_limit",
+                        op_index=index,
+                        kind=op.kind,
+                        employer=op.employer,
+                        amount_inr=op.amount_inr,
+                    )
+                )
+
+    # 2. Per-employer aggregate G3 overpayment check (never clamping zero or negative balances).
+    for norm_emp, display_emp in grouped_employers:
+        emp_ops = [op for op in ops if normalize(op.employer) == norm_emp]
+        emp_id = resolve_id_for_norm(norm_emp)
+        batch_earnings = sum(op.amount_inr for op in emp_ops if op.kind == "WORK")
+        batch_receipts = sum(op.amount_inr for op in emp_ops if op.kind in {"PAYMENT", "ADVANCE"})
+        if batch_receipts > 0:
+            if emp_id is not None and emp_id in employer_balances:
+                opening_balance = int(employer_balances[emp_id])
+            elif norm_emp in employer_balances:
+                opening_balance = int(employer_balances[norm_emp])
+            elif display_emp in employer_balances:
+                opening_balance = int(employer_balances[display_emp])
+            else:
+                opening_balance = 0
+            available_balance = opening_balance + batch_earnings
+            if batch_receipts > available_balance:
+                plausibility.append(
+                    dict(
+                        code="overpayment",
+                        employer_id=emp_id,
+                        employer=display_emp,
+                        opening_balance_inr=opening_balance,
+                        batch_earnings_inr=batch_earnings,
+                        available_balance_inr=available_balance,
+                        receipts_inr=batch_receipts,
+                    )
+                )
+
+    # 3. G6 duplicate check against active confirmed history within [0, duplicate_window_seconds].
+    for index, op in enumerate(ops):
+        op_emp_id = resolve_id_for_norm(normalize(op.employer))
+        if op_emp_id is None:
+            continue
+        matched_ids: list[str] = []
+        for entry in active_entries:
+            if (
+                entry.get("employer_id") != op_emp_id
+                or entry.get("work_date") != op.work_date
+                or entry.get("amount_inr") != op.amount_inr
+            ):
+                continue
+            created_raw = entry.get("created_at")
+            if not isinstance(created_raw, str):
+                continue
+            age_seconds = (current_ist - source_time(created_raw)).total_seconds()
+            if 0.0 <= age_seconds <= float(policy.duplicate_window_seconds):
+                entry_id = entry.get("id")
+                if isinstance(entry_id, str) and entry_id:
+                    matched_ids.append(entry_id)
+        if matched_ids:
+            duplicates.append(
+                dict(
+                    code="historical_duplicate",
+                    op_index=index,
+                    employer_id=op_emp_id,
+                    work_date=op.work_date,
+                    amount_inr=op.amount_inr,
+                    matched_entry_ids=sorted(set(matched_ids)),
+                )
+            )
+
+    # 4. G6 intra-batch duplicate check for repeated identical operations in the same proposal.
+    seen_ops: dict[tuple[str, str, str, int], int] = {}
+    for index, op in enumerate(ops):
+        key = (normalize(op.employer), op.kind, op.work_date, op.amount_inr)
+        if key in seen_ops:
+            duplicates.append(
+                dict(
+                    code="batch_duplicate",
+                    first_op_index=seen_ops[key],
+                    op_index=index,
+                    kind=op.kind,
+                    work_date=op.work_date,
+                    amount_inr=op.amount_inr,
+                )
+            )
+        else:
+            seen_ops[key] = index
+
+    return GateEvaluation(
+        plausibility_reasons=tuple(plausibility),
+        duplicate_reasons=tuple(duplicates),
+    )
+
+```
+
+---
+
+### 3.2 Narrow Integration Unified Diffs
+
+```diff
+--- a/.env.example
++++ b/.env.example
+@@ -16,6 +16,12 @@
+ # Application retries per failed recording, in addition to its initial upload.
+ # Each speech request still has the separate bounded transport retry policy.
+ UTTERANCE_RETRY_LIMIT=2
++PLAUSIBILITY_MIN_RATE_INR=100
++PLAUSIBILITY_MAX_RATE_INR=3000
++PLAUSIBILITY_MIN_DAYS=0.5
++PLAUSIBILITY_MAX_DAYS=31.0
++PLAUSIBILITY_MAX_PAYMENT_INR=100000
++DUPLICATE_WINDOW_SECONDS=600
+ DATA_DIR=./data
+ DB_URL=sqlite:///./data/hisaab.db
+ ALLOWED_ORIGINS=http://localhost:5173
+
+```
+
+```diff
+--- a/backend/app/config.py
++++ b/backend/app/config.py
+@@ -1,6 +1,6 @@
+ from pathlib import Path
+ 
+-from pydantic import Field, model_validator
++from pydantic import Field, field_validator, model_validator
+ from pydantic_settings import BaseSettings, SettingsConfigDict
+ 
+ V3_VOICES = frozenset(
+@@ -29,6 +29,39 @@
+     audio_retention_days: int = Field(default=30, ge=1)
+     llm_provider: str = "none"
+     mock_manifest: Path = Path("backend/tests/fixtures/stt.json")
++    plausibility_min_rate_inr: int = Field(default=100, ge=1)
++    plausibility_max_rate_inr: int = Field(default=3000, ge=1)
++    plausibility_min_days: float = Field(default=0.5, ge=0.5)
++    plausibility_max_days: float = Field(default=31.0, ge=0.5)
++    plausibility_max_payment_inr: int = Field(default=100000, ge=1)
++    duplicate_window_seconds: int = Field(default=600, ge=1)
++
++    @field_validator(
++        "plausibility_min_rate_inr",
++        "plausibility_max_rate_inr",
++        "plausibility_max_payment_inr",
++        "duplicate_window_seconds",
++        mode="before",
++    )
++    @classmethod
++    def _reject_bool_int_bounds(cls, value):
++        if isinstance(value, bool):
++            raise ValueError("Boolean values are not allowed for integer gate bounds")
++        if isinstance(value, float):
++            raise ValueError("Float values are not allowed for integer gate bounds")
++        if isinstance(value, str):
++            stripped = value.strip()
++            if not stripped or not stripped.lstrip("+-").isdigit():
++                raise ValueError("Integer gate bounds must be base-10 integer strings")
++        return value
++
++    @field_validator("plausibility_min_days", "plausibility_max_days", mode="before")
++    @classmethod
++    def _reject_bool_days_bounds(cls, value):
++        if isinstance(value, bool):
++            raise ValueError("Boolean values are not allowed for day bounds")
++        return value
+ 
+     @model_validator(mode="after")
+     def validate_config(self):
+@@ -44,4 +77,15 @@
+             raise ValueError("STT_DUAL_PASS requires cross-pass gating, which is not implemented yet")
+         if self.llm_provider != "none":
+             raise ValueError("LLM fallback is not implemented; use LLM_PROVIDER=none")
++        self.gate_policy()
+         return self
++
++    def gate_policy(self):
++        from app.ledger.gates import GatePolicy
++
++        return GatePolicy(
++            min_rate_inr=self.plausibility_min_rate_inr,
++            max_rate_inr=self.plausibility_max_rate_inr,
++            min_days=self.plausibility_min_days,
++            max_days=self.plausibility_max_days,
++            max_payment_inr=self.plausibility_max_payment_inr,
++            duplicate_window_seconds=self.duplicate_window_seconds,
++        )
+
+```
+
+```diff
+--- a/backend/app/nlu/templates_hi.py
++++ b/backend/app/nlu/templates_hi.py
+@@ -22,6 +22,7 @@
+ REPLACED = "पिछला हिसाब अभी नहीं लिखा। नया हिसाब सुनिए। "
+ SAFETY = "रकम और दिन ध्यान से सुनिए। पक्का? "
+ DUPLICATE = "यह पहले ही लिखा है। फिर से जोड़ूँ? "
++DUPLICATE_QUESTION = "यह पहले ही लिखा है। फिर से जोड़ूँ?"
+ UNDO_ASK = "यह एंट्री हटाऊँ? "
+ 
+ 
+@@ -31,6 +32,33 @@
+     if status == "candidate_question":
+         return f"{employer} ही?"
+     raise ValueError("invalid_identity_question")
++
++
++def plausibility_question(reasons):
++    if not reasons:
++        raise ValueError("invalid_plausibility_question")
++    parts = []
++    for reason in reasons:
++        code = reason.get("code")
++        if code == "rate_out_of_bounds":
++            try:
++                parts.append(f"{to_words(reason['rate_inr'])} रुपये की दिहाड़ी")
++            except ValueError:
++                parts.append("इतनी दिहाड़ी")
++        elif code == "days_out_of_bounds":
++            try:
++                parts.append(f"{to_words(reason['days'])} दिन का काम")
++            except ValueError:
++                parts.append("इतने दिन का काम")
++        elif code == "payment_exceeds_limit":
++            try:
++                parts.append(f"{to_words(reason['amount_inr'])} रुपये की रकम")
++            except ValueError:
++                parts.append("इतनी बड़ी रकम")
++        elif code == "overpayment":
++            try:
++                parts.append(f"बाकी से ज़्यादा {to_words(reason['receipts_inr'])} रुपये मिले")
++            except ValueError:
++                parts.append("बाकी से ज़्यादा रकम")
++    if not parts:
++        raise ValueError("invalid_plausibility_question")
++    return " और ".join(parts) + "? पक्का?"
+ 
+ 
+ def preview(ops):
+
+```
+
+```diff
+--- a/backend/app/ledger/provenance.py
++++ b/backend/app/ledger/provenance.py
+@@ -1,5 +1,12 @@
+ """Shape validation for ordered sources, separate from financial/hash payloads."""
+ 
++STAGE_CONFIRMATION_ORDER = {
++    "CLARIFICATION": 0,
++    "IDENTITY_CONFIRMATION": 1,
++    "PLAUSIBILITY_CONFIRMATION": 2,
++    "DUPLICATE_CONFIRMATION": 3,
++}
++
+ 
+ def source(utterance_id, audio_sha256, role="STATEMENT"):
+     return dict(utterance_id=utterance_id, audio_sha256=audio_sha256, role=role)
+@@ -12,24 +19,24 @@
+         raise ValueError("invalid_sources")
+     seen = set()
+     result = []
+-    identity_seen = False
++    max_stage_order = 0
+     for index, item in enumerate(sources):
+         if (
+             type(item) is not dict
+             or set(item) != {"utterance_id", "audio_sha256", "role"}
+             or type(item["utterance_id"]) is not str
+             or not item["utterance_id"]
+             or type(item["audio_sha256"]) is not str
+             or type(item["role"]) is not str
+-            or type(item["role"]) is not str
+             or (index == 0 and item["role"] != "STATEMENT")
+-            or (index > 0 and item["role"] not in {"CLARIFICATION", "IDENTITY_CONFIRMATION"})
+-            or (identity_seen and item["role"] == "CLARIFICATION")
+-            or (identity_seen and item["role"] == "IDENTITY_CONFIRMATION")
++            or (index > 0 and item["role"] not in STAGE_CONFIRMATION_ORDER)
+             or item["utterance_id"] in seen
+         ):
+             raise ValueError("invalid_sources")
++        if index > 0:
++            role_order = STAGE_CONFIRMATION_ORDER[item["role"]]
++            if role_order < max_stage_order or (role_order > 0 and role_order == max_stage_order):
++                raise ValueError("invalid_sources")
++            max_stage_order = role_order
+         seen.add(item["utterance_id"])
+-        identity_seen = identity_seen or item["role"] == "IDENTITY_CONFIRMATION"
+         result.append(dict(item))
+     if utterance_id is None:
+
+```
+
+```diff
+--- a/backend/app/ledger/service.py
++++ b/backend/app/ledger/service.py
+@@ -14,12 +14,26 @@
+ from app.nlu.normalize import normalize
+ from app.nlu.parse import fill_field, parse
+ 
++from .gates import GateEvaluation, GatePolicy, evaluate_gates
+ from .hashchain import entry_hash
+ from .migrations import migrate_schema
+ from .models import audit, conversation, employers, entries, entry_sources, metadata, utterances, workers
+-from .provenance import pending_sources, source, source_ids
++from .provenance import STAGE_CONFIRMATION_ORDER, numeric_sources, pending_sources, source, source_ids
+ from .validation import validate_operations
+ 
++VALID_ADD_STAGES = ("IDENTITY", "PLAUSIBILITY", "DUPLICATE", "FINAL")
++STAGE_AUDIT_EVENTS = {
++    "IDENTITY": "IDENTITY_ACKNOWLEDGED",
++    "PLAUSIBILITY": "PLAUSIBILITY_ACKNOWLEDGED",
++    "DUPLICATE": "DUPLICATE_ACKNOWLEDGED",
++}
++STAGE_SOURCE_ROLES = {
++    "IDENTITY": "IDENTITY_CONFIRMATION",
++    "PLAUSIBILITY": "PLAUSIBILITY_CONFIRMATION",
++    "DUPLICATE": "DUPLICATE_CONFIRMATION",
++}
++
+ 
+ def now():
+     return datetime.now(ZoneInfo("Asia/Kolkata"))
+@@ -30,8 +44,11 @@
+ 
+ 
+ class Ledger:
+-    def __init__(self, db_url: str):
++    def __init__(self, db_url: str, *, gate_policy: GatePolicy | None = None):
++        self.gate_policy = gate_policy if gate_policy is not None else GatePolicy()
++        if not isinstance(self.gate_policy, GatePolicy):
++            raise ValueError("invalid_gate_policy")
+         if db_url.startswith("sqlite:///") and not db_url.endswith(":memory:"):
+             Path(db_url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
+         self.engine = create_engine(db_url, connect_args={"check_same_thread": False, "timeout": 15})
+@@ -122,22 +139,77 @@
+         with self.transaction() as conn:
+             self._state(conn, worker, state, payload)
+ 
++    def _evaluate_batch_gates(
++        self, conn, worker, validated_ops, decision, current_time: datetime
++    ) -> GateEvaluation:
++        active = self._active(conn, worker)
++        balances: dict[str, int] = {}
++        emp_ids_by_norm: dict[str, str | None] = {}
++        for emp in conn.execute(select(employers).where(employers.c.worker_id == worker)).mappings():
++            rows = [r for r in active if r["employer_id"] == emp["id"]]
++            earned = sum(r["amount_inr"] for r in rows if r["kind"] == "WORK")
++            received = sum(r["amount_inr"] for r in rows if r["kind"] in {"PAYMENT", "ADVANCE"})
++            bal = earned - received
++            balances[emp["id"]] = bal
++            balances[emp["name_norm"]] = bal
++            balances[emp["name"]] = bal
++            emp_ids_by_norm[emp["name_norm"]] = emp["id"]
++
++        distinct_norms = {normalize(op.employer) for op in validated_ops}
++        single_employer_id: str | None = None
++        if decision is not None:
++            if len(distinct_norms) > 1:
++                raise ValueError("multiple_employers_in_speech_batch")
++            single_employer_id = decision.employer_id
++            for norm_emp in distinct_norms:
++                emp_ids_by_norm[norm_emp] = decision.employer_id
++        elif len(distinct_norms) == 1:
++            only_norm = next(iter(distinct_norms))
++            single_employer_id = emp_ids_by_norm.get(only_norm)
++
++        return evaluate_gates(
++            validated_ops,
++            policy=self.gate_policy,
++            employer_id=single_employer_id,
++            employer_ids_by_norm=emp_ids_by_norm,
++            employer_balances=balances,
++            active_entries=active,
++            current_time=current_time,
++        )
++
++    @staticmethod
++    def _required_stages(identity: dict | None, evaluation: GateEvaluation, *, is_speech: bool) -> list[str]:
++        stages: list[str] = []
++        if identity and identity.get("status") in {"candidate_question", "new_name_question"}:
++            stages.append("IDENTITY")
++        if is_speech:
++            if evaluation.needs_plausibility:
++                stages.append("PLAUSIBILITY")
++            if evaluation.needs_duplicate:
++                stages.append("DUPLICATE")
++        stages.append("FINAL")
++        return stages
++
+     def prepare(self, worker, ops, audio_sha256="", utterance_id=None, *, sources=None):
+-        validated = validate_operations(ops, today=now().astimezone(ZoneInfo("Asia/Kolkata")).date())
++        current_time = now().astimezone(ZoneInfo("Asia/Kolkata"))
++        validated = validate_operations(ops, today=current_time.date())
+         sources = pending_sources(utterance_id, audio_sha256, sources)
+         batch = uid()
+         with self.transaction() as conn:
+             self._validate_source(conn, worker, utterance_id, audio_sha256)
+             for item in sources:
+                 self._validate_source(conn, worker, item["utterance_id"], item["audio_sha256"])
+             pending_ops = [op.pending_dict() for op in validated]
+             decision = self._validate_grounding(conn, worker, pending_ops, sources)
+-            if any(item["role"] == "IDENTITY_CONFIRMATION" for item in sources):
++            if any(item["role"] not in {"STATEMENT", "CLARIFICATION"} for item in sources):
+                 raise ValueError("unexpected_identity_source")
+             identity = self._identity_details(decision) if decision is not None else None
+             if identity:
+                 for op in pending_ops:
+                     op["employer"] = identity["employer_name"]
+-            stage = (
+-                "IDENTITY"
+-                if identity and identity["status"] in {"candidate_question", "new_name_question"}
+-                else "FINAL"
+-            )
++            validated = validate_operations(pending_ops, today=current_time.date())
++            evaluation = self._evaluate_batch_gates(conn, worker, validated, decision, current_time)
++            is_speech = bool(sources)
++            stages = self._required_stages(identity, evaluation, is_speech=is_speech)
++            stage = stages[0]
+             self._state(
+                 conn,
+                 worker,
+@@ -149,8 +221,13 @@
+                     audio_sha256=audio_sha256,
+                     utterance_id=utterance_id,
+                     sources=sources,
+-                    input_mode="speech" if sources else "internal",
++                    input_mode="speech" if is_speech else "internal",
+                     identity_decision=identity,
++                    plausibility_reasons=list(evaluation.plausibility_reasons) if is_speech else [],
++                    duplicate_reasons=list(evaluation.duplicate_reasons) if is_speech else [],
++                    gate_policy=self.gate_policy.to_dict(),
++                    stage_acks={},
+                 ),
+             )
+         return batch
+@@ -175,7 +252,7 @@
+             all_recordings.append(row)
+             if item["role"] in {"STATEMENT", "CLARIFICATION"}:
+                 recordings.append(row)
+-            elif item["role"] == "IDENTITY_CONFIRMATION":
++            elif item["role"] in STAGE_CONFIRMATION_ORDER and item["role"] != "CLARIFICATION":
+                 if parse(row["stt_verbatim"] or "").intent != "CONFIRM_YES":
+                     raise ValueError("invalid_identity_confirmation")
+             else:
+@@ -216,13 +293,38 @@
+     @staticmethod
+     def _identity_binding(worker, payload):
+         """Exact server consent scope, outside the historical financial chain."""
+         return dict(
+             worker_id=worker,
+             identity_batch_id=payload.get("identity_batch_id"),
+             final_batch_id=payload["batch_id"],
+             ops=payload["ops"],
+             sources=payload["sources"],
+             identity_decision=payload["identity_decision"],
+             input_mode=payload["input_mode"],
+         )
+ 
++    @staticmethod
++    def _stage_binding(
++        worker,
++        *,
++        stage: str,
++        consumed_batch_id: str,
++        next_batch_id: str,
++        next_stage: str,
++        confirmation_method: str,
++        confirmation_source: dict | None,
++        prior_sources: list[dict],
++        stage_sources: list[dict],
++        payload: dict,
++        stage_reasons,
++    ) -> dict:
++        return dict(
++            worker_id=worker,
++            stage=stage,
++            consumed_batch_id=consumed_batch_id,
++            next_batch_id=next_batch_id,
++            next_stage=next_stage,
++            confirmation_method=confirmation_method,
++            confirmation_source=confirmation_source,
++            prior_sources=prior_sources,
++            stage_sources=stage_sources,
++            numeric_sources=numeric_sources(stage_sources),
++            ops=payload["ops"],
++            identity_decision=payload.get("identity_decision"),
++            input_mode=payload.get("input_mode"),
++            gate_policy=payload.get("gate_policy"),
++            stage_reasons=stage_reasons,
++        )
++
++    def _verify_stage_chain(
++        self,
++        conn,
++        worker,
++        payload: dict,
++        decision,
++        evaluation: GateEvaluation,
++        *,
++        target_stage: str,
++    ):
++        is_speech = payload.get("input_mode") == "speech"
++        if payload.get("gate_policy") != self.gate_policy.to_dict():
++            raise ValueError("gate_policy_changed")
++        identity = payload.get("identity_decision")
++        required_now = self._required_stages(identity, evaluation, is_speech=is_speech)
++        stage_acks = payload.get("stage_acks")
++        if stage_acks is None:
++            legacy_id = payload.get("identity_ack_id")
++            stage_acks = {"IDENTITY": legacy_id} if type(legacy_id) is int else {}
++        if type(stage_acks) is not dict:
++            raise ValueError("invalid_stage_acknowledgements")
++
++        if not is_speech:
++            if stage_acks or payload.get("identity_ack_id") is not None:
++                raise ValueError("unexpected_stage_acknowledgement")
++            return
++
++        order_index = {name: idx for idx, name in enumerate(VALID_ADD_STAGES)}
++        if target_stage not in order_index:
++            raise ValueError("invalid_confirmation_stage")
++        target_idx = order_index[target_stage]
++
++        for req_stage in required_now:
++            if order_index[req_stage] < target_idx and req_stage not in stage_acks:
++                if req_stage == "IDENTITY":
++                    raise ValueError("identity_acknowledgement_required")
++                if req_stage == "PLAUSIBILITY":
++                    raise ValueError("plausibility_acknowledgement_required")
++                raise ValueError("duplicate_acknowledgement_required")
++
++        ordered_acked = sorted(
++            stage_acks.keys(),
++            key=lambda s: order_index.get(s, 999),
++        )
++        if any(s not in STAGE_AUDIT_EVENTS or order_index[s] >= target_idx for s in ordered_acked):
++            raise ValueError("invalid_stage_acknowledgements")
++
++        all_sources = payload["sources"]
++        num_sources = numeric_sources(all_sources)
++
++        records = []
++        for ack_stage in ordered_acked:
++            ack_id = stage_acks[ack_stage]
++            if ack_stage == "IDENTITY" and payload.get("identity_ack_id") != ack_id:
++                raise ValueError("invalid_identity_acknowledgement")
++            if type(ack_id) is not int:
++                raise ValueError("invalid_stage_acknowledgements")
++            row = conn.execute(
++                select(audit.c.detail_json).where(
++                    audit.c.id == ack_id,
++                    audit.c.worker_id == worker,
++                    audit.c.event == STAGE_AUDIT_EVENTS[ack_stage],
++                )
++            ).first()
++            if row is None:
++                raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement")
++            try:
++                detail = json.loads(row.detail_json)
++            except (TypeError, ValueError) as exc:
++                raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement") from exc
++            if type(detail) is not dict:
++                raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement")
++            records.append((ack_stage, detail))
++
++        expected_sources = list(num_sources)
++        for idx, (ack_stage, detail) in enumerate(records):
++            # Legacy Part 1 _identity_binding compatibility (when only IDENTITY -> FINAL occurred)
++            if ack_stage == "IDENTITY" and "final_batch_id" in detail and "stage" not in detail:
++                if len(records) == 1 and target_stage == "FINAL":
++                    if detail != self._identity_binding(worker, payload):
++                        raise ValueError("invalid_identity_acknowledgement")
++                    expected_sources = list(detail.get("sources") or [])
++                    continue
++                raise ValueError("invalid_identity_acknowledgement")
++
++            expected_next_stage = records[idx + 1][0] if idx + 1 < len(records) else target_stage
++            expected_next_batch = (
++                records[idx + 1][1].get("consumed_batch_id")
++                if idx + 1 < len(records)
++                else payload.get("batch_id")
++            )
++            method = detail.get("confirmation_method")
++            conf_src = detail.get("confirmation_source")
++            prior_srcs = detail.get("prior_sources")
++            stage_srcs = detail.get("stage_sources")
++            role_for_stage = STAGE_SOURCE_ROLES[ack_stage]
++
++            if method == "button":
++                if conf_src is not None or stage_srcs != expected_sources:
++                    raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement")
++            elif method == "voice":
++                if (
++                    type(conf_src) is not dict
++                    or set(conf_src) != {"utterance_id", "audio_sha256", "role"}
++                    or conf_src.get("role") != role_for_stage
++                    or stage_srcs != [*expected_sources, conf_src]
++                ):
++                    raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement")
++            else:
++                raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement")
++
++            if (
++                detail.get("worker_id") != worker
++                or detail.get("stage") != ack_stage
++                or detail.get("next_stage") != expected_next_stage
++                or detail.get("next_batch_id") != expected_next_batch
++                or prior_srcs != expected_sources
++                or detail.get("numeric_sources") != num_sources
++                or detail.get("ops") != payload.get("ops")
++                or detail.get("identity_decision") != identity
++                or detail.get("input_mode") != payload.get("input_mode")
++                or detail.get("gate_policy") != self.gate_policy.to_dict()
++            ):
++                raise ValueError(f"invalid_{ack_stage.lower()}_acknowledgement")
++
++            if ack_stage == "IDENTITY":
++                if (
++                    detail.get("consumed_batch_id") != payload.get("identity_batch_id")
++                    or detail.get("stage_reasons") != identity
++                ):
++                    raise ValueError("invalid_identity_acknowledgement")
++            elif ack_stage == "PLAUSIBILITY":
++                if detail.get("stage_reasons") != list(evaluation.plausibility_reasons):
++                    raise ValueError("plausibility_risk_changed")
++            elif ack_stage == "DUPLICATE":
++                ack_dups = detail.get("stage_reasons")
++                if not isinstance(ack_dups, list) or not ack_dups:
++                    raise ValueError("invalid_duplicate_acknowledgement")
++                if evaluation.needs_duplicate and ack_dups != list(evaluation.duplicate_reasons):
++                    raise ValueError("duplicate_risk_changed")
++
++            expected_sources = list(stage_srcs)
++
++        # Exact tail equality: no unrecorded stage clip can exist in payload["sources"]
++        if all_sources != expected_sources:
++            raise ValueError("unacked_stage_confirmation_source")
++
+     def _check_identity(self, conn, worker, payload, decision, *, require_acceptance):
+         expected = self._identity_details(decision) if decision is not None else None
+         if payload.get("identity_decision") != expected:
+@@ -255,17 +507,9 @@
+             return
+         if require_acceptance:
+             identity_id = payload.get("identity_ack_id")
+             if type(identity_id) is not int:
+                 raise ValueError("identity_acknowledgement_required")
+-            accepted = conn.execute(
+-                select(audit.c.detail_json).where(
+-                    audit.c.id == identity_id,
+-                    audit.c.worker_id == worker,
+-                    audit.c.event == "IDENTITY_ACKNOWLEDGED",
+-                )
+-            ).first()
+-            expected_binding = self._identity_binding(worker, payload)
+-            if accepted is None or json.loads(accepted.detail_json) != expected_binding:
+-                raise ValueError("invalid_identity_acknowledgement")
+ 
+     def _validate_source(self, conn, worker, utterance_id, audio_sha256):
+         if type(audio_sha256) is not str:
+@@ -361,51 +605,100 @@
+             if state["state"] == "AWAITING_CONFIRM" and answer:
+-                if type(payload.get("stage")) is not str or payload["stage"] not in {"IDENTITY", "FINAL"}:
++                current_stage = payload.get("stage")
++                if type(current_stage) is not str or current_stage not in VALID_ADD_STAGES:
+                     raise ValueError("invalid_confirmation_stage")
+-                if payload["stage"] == "IDENTITY":
++                if current_stage != "FINAL":
+                     sources = pending_sources(
+                         payload.get("utterance_id"), payload.get("audio_sha256", ""), payload.get("sources")
+                     )
++                    prior_sources = [dict(item) for item in sources]
+                     if payload.get("input_mode") != "speech" or not sources:
+                         raise ValueError("invalid_pending_input_mode")
+-                    if any(item["role"] == "IDENTITY_CONFIRMATION" for item in sources):
++                    role_for_stage = STAGE_SOURCE_ROLES[current_stage]
++                    if any(item["role"] == role_for_stage for item in sources):
+                         raise ValueError("unexpected_identity_source")
+-                    validated = validate_operations(
+-                        payload.get("ops"), today=now().astimezone(ZoneInfo("Asia/Kolkata")).date()
+-                    )
++                    current_time = now().astimezone(ZoneInfo("Asia/Kolkata"))
++                    validated = validate_operations(payload.get("ops"), today=current_time.date())
+                     decision = self._validate_grounding(
+                         conn, worker, [op.pending_dict() for op in validated], sources
+                     )
+-                    self._check_identity(conn, worker, payload, decision, require_acceptance=False)
+-                    if decision.status not in {"candidate_question", "new_name_question"}:
++                    self._check_identity(
++                        conn,
++                        worker,
++                        payload,
++                        decision,
++                        require_acceptance=current_stage != "IDENTITY",
++                    )
++                    evaluation = self._evaluate_batch_gates(conn, worker, validated, decision, current_time)
++                    self._verify_stage_chain(
++                        conn, worker, payload, decision, evaluation, target_stage=current_stage
++                    )
++                    if current_stage == "IDENTITY":
++                        if decision.status not in {"candidate_question", "new_name_question"}:
++                            raise ValueError("invalid_identity_stage")
++                        stage_reasons = payload.get("identity_decision")
++                    elif current_stage == "PLAUSIBILITY":
++                        if (
++                            not evaluation.needs_plausibility
++                            or payload.get("plausibility_reasons") != list(evaluation.plausibility_reasons)
++                        ):
++                            raise ValueError("invalid_plausibility_stage")
++                        stage_reasons = list(evaluation.plausibility_reasons)
++                    else:
++                        if (
++                            not evaluation.needs_duplicate
++                            or payload.get("duplicate_reasons") != list(evaluation.duplicate_reasons)
++                        ):
++                            raise ValueError("invalid_duplicate_stage")
++                        stage_reasons = list(evaluation.duplicate_reasons)
++
++                    stage_conf_source = None
+                     if confirmation:
+-                        sources.append(
+-                            source(
+-                                confirmation["utterance_id"],
+-                                confirmation["audio_sha256"],
+-                                "IDENTITY_CONFIRMATION",
+-                            )
++                        stage_conf_source = source(
++                            confirmation["utterance_id"],
++                            confirmation["audio_sha256"],
++                            role_for_stage,
+                         )
+-                        # Revalidate the full chronology and positive identity transcript.
++                        sources.append(stage_conf_source)
++                        # Revalidate the full chronology and positive transcript.
+                         self._validate_grounding(
+                             conn, worker, [op.pending_dict() for op in validated], sources
+                         )
++                    required_stages = self._required_stages(
++                        payload.get("identity_decision"), evaluation, is_speech=True
++                    )
++                    stage_acks = dict(payload.get("stage_acks") or {})
++                    if current_stage == "IDENTITY" and payload.get("identity_ack_id") is not None:
++                        stage_acks.setdefault("IDENTITY", payload["identity_ack_id"])
++                    next_stage = next(
++                        s
++                        for s in required_stages
++                        if s != current_stage and s not in stage_acks
++                    )
++                    next_batch = uid()
+                     successor = dict(payload)
+-                    successor.update(stage="FINAL", batch_id=uid(), identity_batch_id=batch, sources=sources)
++                    successor.update(
++                        stage=next_stage,
++                        batch_id=next_batch,
++                        sources=sources,
++                        plausibility_reasons=list(evaluation.plausibility_reasons),
++                        duplicate_reasons=list(evaluation.duplicate_reasons),
++                        gate_policy=self.gate_policy.to_dict(),
++                    )
++                    if current_stage == "IDENTITY":
++                        successor["identity_batch_id"] = batch
++                    binding = self._stage_binding(
++                        worker,
++                        stage=current_stage,
++                        consumed_batch_id=batch,
++                        next_batch_id=next_batch,
++                        next_stage=next_stage,
++                        confirmation_method="voice" if stage_conf_source is not None else "button",
++                        confirmation_source=stage_conf_source,
++                        prior_sources=prior_sources,
++                        stage_sources=sources,
++                        payload=successor,
++                        stage_reasons=stage_reasons,
++                    )
+                     accepted = conn.execute(
+                         insert(audit).values(
+                             worker_id=worker,
+-                            event="IDENTITY_ACKNOWLEDGED",
+-                            detail_json=json.dumps(
+-                                self._identity_binding(worker, successor), ensure_ascii=False
+-                            ),
++                            event=STAGE_AUDIT_EVENTS[current_stage],
++                            detail_json=json.dumps(binding, ensure_ascii=False),
+                             created_at=now().isoformat(),
+                         )
+                     )
+-                    successor["identity_ack_id"] = accepted.inserted_primary_key[0]
++                    ack_row_id = accepted.inserted_primary_key[0]
++                    stage_acks[current_stage] = ack_row_id
++                    successor["stage_acks"] = stage_acks
++                    if current_stage == "IDENTITY":
++                        successor["identity_ack_id"] = ack_row_id
+                     self._state(conn, worker, "AWAITING_CONFIRM", successor)
+                     self._mark_sources(conn, worker, source_ids(successor), "AWAITING_CONFIRM")
+                     return
+@@ -439,14 +732,19 @@
+                 else:
+                     if "target" in payload or not {"ops", "audio_sha256", "utterance_id"} <= payload.keys():
+                         raise ValueError("invalid_pending_batch")
+-                    validated = validate_operations(
+-                        payload.get("ops"), today=now().astimezone(ZoneInfo("Asia/Kolkata")).date()
+-                    )
++                    if payload.get("stage") != "FINAL":
++                        raise ValueError("invalid_confirmation_stage")
++                    current_time = now().astimezone(ZoneInfo("Asia/Kolkata"))
++                    validated = validate_operations(payload.get("ops"), today=current_time.date())
+                     if payload.get("input_mode") != ("speech" if numeric_sources else "internal"):
+                         raise ValueError("invalid_pending_input_mode")
+                     decision = self._validate_grounding(
+                         conn, worker, [op.pending_dict() for op in validated], numeric_sources
+                     )
+                     self._check_identity(conn, worker, payload, decision, require_acceptance=True)
++                    evaluation = self._evaluate_batch_gates(conn, worker, validated, decision, current_time)
++                    self._verify_stage_chain(
++                        conn, worker, payload, decision, evaluation, target_stage="FINAL"
++                    )
+                     self._validate_source(
+                         conn, worker, payload.get("utterance_id"), payload.get("audio_sha256", "")
+                     )
+
+```
+
+```diff
+--- a/backend/app/main.py
++++ b/backend/app/main.py
+@@ -41,7 +41,7 @@
+     @asynccontextmanager
+     async def lifespan(app):
+         cfg.data_dir.mkdir(parents=True, exist_ok=True)
+-        app.state.ledger = Ledger(cfg.db_url)
++        app.state.ledger = Ledger(cfg.db_url, gate_policy=cfg.gate_policy())
+         app.state.signer = MediaSigner(cfg.data_dir)
+         app.state.budget = CallBudget(cfg.data_dir / "usage.db", cfg.credit_call_budget)
+         app.state.locks = ProfileLocks()
+@@ -122,15 +122,14 @@
+     async def proposal_reply(identity, pending, prefix="", **extra):
+         ops = pending["ops"]
+         if pending["stage"] == "IDENTITY":
+             decision = pending["identity_decision"]
+             text = phrases.employer_question(decision["status"], decision["employer_name"])
++        elif pending["stage"] == "PLAUSIBILITY":
++            text = phrases.plausibility_question(pending.get("plausibility_reasons") or [])
++        elif pending["stage"] == "DUPLICATE":
++            text = phrases.DUPLICATE_QUESTION
+         else:
+-            text = ""
+-            if any(
+-                op["kind"] == "WORK"
+-                and (not 100 <= op["rate_inr"] <= 3000 or op["days"] > 31)
+-                or op.get("amount_inr", 0) > 100000
+-                for op in ops
+-            ):
+-                text += phrases.SAFETY
+-            text += phrases.preview(ops)
++            text = phrases.preview(ops)
+         return await reply(
+             identity,
+             "AWAITING_CONFIRM",
+
+```
+
+---
+
+## 4. Proposed Regression Tests — UNRUN
+
+All test files and changes below are **UNRUN**.
+
+### 4.1 New Test File: `backend/tests/test_gates.py` (UNRUN)
+
+```python
+import io
+import json
+import struct
+import wave
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import insert, select, update
+
+from app import main
+from app.audio.retention import cleanup_audio
+from app.config import Settings
+from app.ledger import service
+from app.ledger.gates import GatePolicy, evaluate_gates
+from app.ledger.hashchain import entry_hash
+from app.ledger.models import audit, conversation, employers, entries, entry_sources, utterances
+from app.ledger.provenance import source
+from app.ledger.service import Ledger
+from app.ledger.validation import validate_operations
+from app.nlu.parse import parse
+
+TODAY = datetime(2026, 10, 28, 12, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+
+
+def clip(seed: int = 0) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav_file:
+        wav_file.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        wav_file.writeframes(struct.pack("<h", seed) * 16000)
+    return buf.getvalue()
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    current = [TODAY]
+    monkeypatch.setattr(service, "now", lambda: current[0])
+    monkeypatch.setattr(main, "now", lambda: current[0])
+    return current
+
+
+@pytest.fixture
+def ledger_ctx(tmp_path, clock):
+    ledger = Ledger(f"sqlite:///{tmp_path / 'gates.db'}")
+    worker, _ = ledger.create_profile()
+    yield ledger, worker, clock
+    ledger.engine.dispose()
+
+
+def record_clip(ledger, worker, text: str, clip_id: str, created_at: str | None = None):
+    with ledger.transaction() as conn:
+        conn.execute(
+            insert(utterances).values(
+                id=clip_id,
+                worker_id=worker,
+                audio_sha256=f"sha-{clip_id}",
+                stt_verbatim=text,
+                status="PARSED",
+                created_at=created_at or service.now().isoformat(),
+            )
+        )
+    return source(clip_id, f"sha-{clip_id}")
+
+
+# --- 1. Pure Policy & Settings Boolean/Env-String Validation Tests ---
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"min_rate_inr": True},
+        {"max_rate_inr": False},
+        {"min_rate_inr": 0},
+        {"min_rate_inr": 3001, "max_rate_inr": 3000},
+        {"min_days": True},
+        {"max_days": False},
+        {"min_days": 0.0},
+        {"min_days": 0.25},
+        {"max_days": float("nan")},
+        {"max_days": float("inf")},
+        {"min_days": 10.0, "max_days": 5.0},
+        {"max_payment_inr": 0},
+        {"max_payment_inr": True},
+        {"duplicate_window_seconds": 0},
+        {"duplicate_window_seconds": -10},
+        {"duplicate_window_seconds": True},
+    ],
+)
+def test_gate_policy_rejects_malformed_bounds(kwargs):
+    with pytest.raises(ValueError):
+        GatePolicy(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "field,bad_value",
+    [
+        ("plausibility_min_rate_inr", True),
+        ("plausibility_max_rate_inr", False),
+        ("plausibility_min_days", True),
+        ("plausibility_max_days", False),
+        ("plausibility_max_payment_inr", True),
+        ("duplicate_window_seconds", True),
+        ("plausibility_min_rate_inr", 100.5),
+        ("plausibility_min_rate_inr", "true"),
+        ("plausibility_min_days", 0.25),
+        ("plausibility_min_rate_inr", 4000),
+    ],
+)
+def test_settings_rejects_booleans_and_invalid_bounds_before_coercion(field, bad_value):
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, **{field: bad_value})
+
+
+def test_settings_accepts_valid_environment_strings(monkeypatch):
+    monkeypatch.setenv("PLAUSIBILITY_MIN_RATE_INR", "150")
+    monkeypatch.setenv("PLAUSIBILITY_MAX_RATE_INR", "2500")
+    monkeypatch.setenv("PLAUSIBILITY_MIN_DAYS", "0.5")
+    monkeypatch.setenv("PLAUSIBILITY_MAX_DAYS", "20.5")
+    monkeypatch.setenv("PLAUSIBILITY_MAX_PAYMENT_INR", "50000")
+    monkeypatch.setenv("DUPLICATE_WINDOW_SECONDS", "300")
+    cfg = Settings(_env_file=None)
+    policy = cfg.gate_policy()
+    assert policy.min_rate_inr == 150
+    assert policy.max_rate_inr == 2500
+    assert policy.min_days == 0.5
+    assert policy.max_days == 20.5
+    assert policy.max_payment_inr == 50000
+    assert policy.duplicate_window_seconds == 300
+
+
+@pytest.mark.parametrize(
+    "rate,expected_plausible",
+    [(99, True), (100, False), (3000, False), (3001, True)],
+)
+def test_g3_rate_boundaries(rate, expected_plausible):
+    ops = validate_operations(
+        [{"kind": "WORK", "employer": "शर्मा जी", "date": "2026-10-28", "days": 1, "rate_inr": rate}],
+        today=TODAY.date(),
+    )
+    ev = evaluate_gates(
+        ops,
+        policy=GatePolicy(),
+        employer_id="emp-1",
+        employer_balances={"emp-1": 0},
+        active_entries=[],
+        current_time=TODAY,
+    )
+    assert ev.needs_plausibility is expected_plausible
+    if expected_plausible:
+        assert ev.plausibility_reasons[0]["code"] == "rate_out_of_bounds"
+
+
+@pytest.mark.parametrize(
+    "days,expected_plausible",
+    [(0.5, False), (31.0, False), (31.5, True), (35.0, True)],
+)
+def test_g3_days_boundaries_and_strict_invalid_days(days, expected_plausible):
+    ops = validate_operations(
+        [{"kind": "WORK", "employer": "शर्मा जी", "date": "2026-10-28", "days": days, "rate_inr": 500}],
+        today=TODAY.date(),
+    )
+    ev = evaluate_gates(
+        ops,
+        policy=GatePolicy(),
+        employer_id="emp-1",
+        employer_balances={"emp-1": 0},
+        active_entries=[],
+        current_time=TODAY,
+    )
+    assert ev.needs_plausibility is expected_plausible
+    if expected_plausible:
+        assert ev.plausibility_reasons[0]["code"] == "days_out_of_bounds"
+
+    for invalid_day in [0, 0.25, float("nan")]:
+        with pytest.raises(ValueError):
+            validate_operations(
+                [
+                    {
+                        "kind": "WORK",
+                        "employer": "शर्मा जी",
+                        "date": "2026-10-28",
+                        "days": invalid_day,
+                        "rate_inr": 500,
+                    }
+                ],
+                today=TODAY.date(),
+            )
+
+
+@pytest.mark.parametrize("kind", ["PAYMENT", "ADVANCE"])
+@pytest.mark.parametrize("amount,expected_limit_flag", [(100000, False), (100001, True)])
+def test_g3_received_amount_ceiling(kind, amount, expected_limit_flag):
+    ops = validate_operations(
+        [{"kind": kind, "employer": "शर्मा जी", "date": "2026-10-28", "amount_inr": amount}],
+        today=TODAY.date(),
+    )
+    ev = evaluate_gates(
+        ops,
+        policy=GatePolicy(),
+        employer_id="emp-1",
+        employer_balances={"emp-1": 200000},
+        active_entries=[],
+        current_time=TODAY,
+    )
+    codes = [r["code"] for r in ev.plausibility_reasons]
+    assert ("payment_exceeds_limit" in codes) is expected_limit_flag
+
+
+@pytest.mark.parametrize(
+    "opening,earnings_rate,receipts,expect_overpayment",
+    [
+        (0, 0, [1], True),
+        (-200, 0, [100], True),
+        (-200, 500, [400], True),
+        (300, 500, [800], False),
+        (300, 500, [801], True),
+        (300, 500, [400, 401], True),
+    ],
+)
+def test_g3_overpayment_zero_negative_equal_exceeding_and_split_receipts(
+    opening, earnings_rate, receipts, expect_overpayment
+):
+    raw_ops = []
+    if earnings_rate > 0:
+        raw_ops.append(
+            {
+                "kind": "WORK",
+                "employer": "शर्मा जी",
+                "date": "2026-10-28",
+                "days": 1,
+                "rate_inr": earnings_rate,
+            }
+        )
+    for amt in receipts:
+        raw_ops.append({"kind": "PAYMENT", "employer": "शर्मा जी", "date": "2026-10-28", "amount_inr": amt})
+    ops = validate_operations(raw_ops, today=TODAY.date())
+    ev = evaluate_gates(
+        ops,
+        policy=GatePolicy(),
+        employer_id="emp-sharma",
+        employer_balances={"emp-sharma": opening},
+        active_entries=[],
+        current_time=TODAY,
+    )
+    codes = [r["code"] for r in ev.plausibility_reasons]
+    assert ("overpayment" in codes) is expect_overpayment
+
+
+def test_mixed_employers_reject_single_employer_id_and_isolate_per_employer_balances():
+    ops = validate_operations(
+        [
+            {"kind": "WORK", "employer": "अल्फा", "date": "2026-10-28", "days": 1, "rate_inr": 1000},
+            {"kind": "PAYMENT", "employer": "बीटा", "date": "2026-10-28", "amount_inr": 200},
+        ],
+        today=TODAY.date(),
+    )
+    # Passing a single employer_id for mixed employers is rejected so Alpha's balance cannot mask Beta's payment
+    with pytest.raises(ValueError, match="mixed_employers_with_single_id"):
+        evaluate_gates(
+            ops,
+            policy=GatePolicy(),
+            employer_id="emp-alpha",
+            employer_balances={"emp-alpha": 5000, "emp-beta": 0},
+            active_entries=[],
+            current_time=TODAY,
+        )
+
+    # Using explicit per-employer mapping isolates Alpha (balance 5000) from Beta (balance 0, receipt 200 -> overpayment)
+    ev = evaluate_gates(
+        ops,
+        policy=GatePolicy(),
+        employer_ids_by_norm={"अल्फा": "emp-alpha", "बीटा": "emp-beta"},
+        employer_balances={"emp-alpha": 5000, "emp-beta": 0},
+        active_entries=[
+            {
+                "id": "alpha-hist",
+                "employer_id": "emp-alpha",
+                "kind": "PAYMENT",
+                "work_date": "2026-10-28",
+                "amount_inr": 200,
+                "created_at": TODAY.isoformat(),
+            }
+        ],
+        current_time=TODAY,
+    )
+    assert len(ev.plausibility_reasons) == 1
+    assert ev.plausibility_reasons[0]["code"] == "overpayment"
+    assert ev.plausibility_reasons[0]["employer_id"] == "emp-beta"
+    # Alpha's 200-rupee history does NOT trigger a duplicate for Beta's 200-rupee payment
+    assert not ev.needs_duplicate
+
+
+@pytest.mark.parametrize(
+    "age_seconds,emp_id,work_date,amount,expect_dup",
+    [
+        (599, "emp-1", "2026-10-28", 500, True),
+        (600, "emp-1", "2026-10-28", 500, True),
+        (601, "emp-1", "2026-10-28", 500, False),
+        (10, "emp-2", "2026-10-28", 500, False),
+        (10, "emp-1", "2026-10-27", 500, False),
+        (10, "emp-1", "2026-10-28", 501, False),
+    ],
+)
+def test_g6_duplicate_window_and_key_boundaries(age_seconds, emp_id, work_date, amount, expect_dup):
+    ops = validate_operations(
+        [{"kind": "WORK", "employer": "शर्मा जी", "date": "2026-10-28", "days": 1, "rate_inr": 500}],
+        today=TODAY.date(),
+    )
+    active = [
+        {
+            "id": "entry-old",
+            "employer_id": emp_id,
+            "kind": "WORK",
+            "work_date": work_date,
+            "amount_inr": amount,
+            "created_at": (TODAY - timedelta(seconds=age_seconds)).isoformat(),
+        }
+    ]
+    ev = evaluate_gates(
+        ops,
+        policy=GatePolicy(),
+        employer_id="emp-1",
+        employer_balances={"emp-1": 500},
+        active_entries=active,
+        current_time=TODAY,
+    )
+    assert ev.needs_duplicate is expect_dup
+
+
+# --- 2. Triage Blocker #1: Exact Source Extension & Unacked Clip Injection Tests ---
+
+
+@pytest.mark.parametrize("target_stage", ["IDENTITY", "PLAUSIBILITY", "DUPLICATE"])
+def test_button_acknowledged_stage_rejects_injected_owned_positive_stage_clip(ledger_ctx, target_stage):
+    ledger, worker, clock = ledger_ctx
+    if target_stage in {"PLAUSIBILITY", "DUPLICATE"}:
+        with ledger.transaction() as conn:
+            conn.execute(
+                insert(employers).values(
+                    id="emp-sharma",
+                    worker_id=worker,
+                    name="शर्मा जी",
+                    name_norm="शर्मा जी",
+                    created_at=(clock[0] - timedelta(minutes=15)).isoformat(),
+                )
+            )
+    if target_stage == "DUPLICATE":
+        seed_b = ledger.prepare(
+            worker,
+            [{"kind": "WORK", "employer": "शर्मा जी", "date": "2026-10-28", "days": 1, "rate_inr": 500}],
+        )
+        ledger.confirm(worker, seed_b, True)
+        clock[0] += timedelta(minutes=1)
+
+    text = (
+        "आज शर्मा जी के यहाँ काम किया पाँच हज़ार दिहाड़ी"
+        if target_stage == "PLAUSIBILITY"
+        else "आज शर्मा जी के यहाँ काम किया पाँच सौ दिहाड़ी"
+    )
+    known = ["शर्मा जी"] if target_stage != "IDENTITY" else []
+    stmt = record_clip(ledger, worker, text, f"stmt-{target_stage}")
+    batch = ledger.prepare(
+        worker,
+        parse(text, employers=known, today=clock[0].date()).ops,
+        stmt["audio_sha256"],
+        stmt["utterance_id"],
+        sources=[stmt],
+    )
+    assert ledger.state(worker)[1]["stage"] == target_stage
+    entries_before = len(ledger.entries(worker))
+    employers_before = len(ledger.employers(worker))
+    head_before = ledger.integrity(worker)["head"]
+
+    # Button-acknowledge the stage (no confirmation_source)
+    ledger.confirm(worker, batch, True)
+    _, payload = ledger.state(worker)
+    assert payload["stage"] == "FINAL"
+
+    # Inject an unrelated owned positive 'हाँ' clip with that stage's confirmation role
+    role_map = {
+        "IDENTITY": "IDENTITY_CONFIRMATION",
+        "PLAUSIBILITY": "PLAUSIBILITY_CONFIRMATION",
+        "DUPLICATE": "DUPLICATE_CONFIRMATION",
+    }
+    rogue_clip = record_clip(ledger, worker, "हाँ", f"rogue-{target_stage}")
+    rogue_clip["role"] = role_map[target_stage]
+    payload["sources"].append(rogue_clip)
+    with ledger.transaction() as conn:
+        conn.execute(
+            update(conversation)
+            .where(conversation.c.worker_id == worker)
+            .values(payload_json=json.dumps(payload))
+        )
+
+    # Final confirmation MUST fail without writing employers, entries, or CONFIRMED audit
+    with pytest.raises(ValueError, match="unacked_stage_confirmation_source"):
+        ledger.confirm(worker, payload["batch_id"], True)
+
+    assert len(ledger.entries(worker)) == entries_before
+    assert len(ledger.employers(worker)) == employers_before
+    assert ledger.integrity(worker)["head"] == head_before
+    with ledger.engine.connect() as conn:
+        confirmed_audits = conn.execute(
+            select(audit).where(audit.c.worker_id == worker, audit.c.event == "CONFIRMED")
+        ).all()
+        assert len(confirmed_audits) == (1 if target_stage == "DUPLICATE" else 0)
+
+
+# --- 3. Multi-Stage Conversation, Duplicate Aging, Policy Change, Restart & Expiry Tests ---
+
+
+def test_duplicate_window_aging_to_zero_after_duplicate_ack_still_commits_cleanly(ledger_ctx):
+    ledger, worker, clock = ledger_ctx
+    with ledger.transaction() as conn:
+        conn.execute(
+            insert(employers).values(
+                id="emp-sharma",
+                worker_id=worker,
+                name="शर्मा जी",
+                name_norm="शर्मा जी",
+                created_at=(clock[0] - timedelta(minutes=20)).isoformat(),
+            )
+        )
+    # Seed initial work entry 8 minutes ago (480s)
+    clock_initial = clock[0] - timedelta(minutes=8)
+    clock[0] = clock_initial
+    b_seed = ledger.prepare(
+        worker,
+        [{"kind": "WORK", "employer": "शर्मा जी", "date": "2026-10-28", "days": 1, "rate_inr": 500}],
+    )
+    ledger.confirm(worker, b_seed, True)
+
+    # At T+8m (480s <= 600s), repeat triggers DUPLICATE stage
+    clock[0] = TODAY
+    text = "आज शर्मा जी के यहाँ काम किया पाँच सौ दिहाड़ी"
+    s1 = record_clip(ledger, worker, text, "dup-stmt")
+    b_dup = ledger.prepare(
+        worker,
+        parse(text, employers=["शर्मा जी"], today=clock[0].date()).ops,
+        s1["audio_sha256"],
+        s1["utterance_id"],
+        sources=[s1],
+    )
+    assert ledger.state(worker)[1]["stage"] == "DUPLICATE"
+    ledger.confirm(worker, b_dup, True)
+    _, p_final = ledger.state(worker)
+    assert p_final["stage"] == "FINAL"
+
+    # Advance clock 3 minutes (within 5-min pending expiry, but original entry is now 11 minutes old > 600s)
+    clock[0] = TODAY + timedelta(minutes=3)
+    ledger.confirm(worker, p_final["batch_id"], True)
+    assert len(ledger.entries(worker)) == 2
+    assert ledger.employers(worker)[0]["balance_inr"] == 1000
+    assert ledger.integrity(worker)["status"] == "OK"
+
+
+def test_policy_change_or_cross_worker_audit_or_forged_stage_acks_fail_closed(ledger_ctx):
+    ledger, worker, clock = ledger_ctx
+    other_worker, _ = ledger.create_profile()
+    text = "आज शर्मा जी के यहाँ काम किया पाँच हज़ार दिहाड़ी"
+    s1 = record_clip(ledger, worker, text, "s-worker")
+    b1 = ledger.prepare(
+        worker, parse(text, today=clock[0].date()).ops, s1["audio_sha256"], s1["utterance_id"], sources=[s1]
+    )
+    assert ledger.state(worker)[1]["stage"] == "IDENTITY"
+    ledger.confirm(worker, b1, True)
+    _, p_plaus = ledger.state(worker)
+    assert p_plaus["stage"] == "PLAUSIBILITY"
+    ledger.confirm(worker, p_plaus["batch_id"], True)
+    _, p_final = ledger.state(worker)
+    assert p_final["stage"] == "FINAL"
+
+    # 1. Cross-worker audit ID injection fails
+    with ledger.transaction() as conn:
+        res = conn.execute(
+            insert(audit).values(
+                worker_id=other_worker,
+                event="PLAUSIBILITY_ACKNOWLEDGED",
+                detail_json=json.dumps({"worker_id": other_worker}),
+                created_at=clock[0].isoformat(),
+            )
+        )
+        foreign_audit_id = res.inserted_primary_key[0]
+    tampered = dict(p_final, stage_acks=dict(p_final["stage_acks"], PLAUSIBILITY=foreign_audit_id))
+    with ledger.transaction() as conn:
+        conn.execute(
+            update(conversation)
+            .where(conversation.c.worker_id == worker)
+            .values(payload_json=json.dumps(tampered))
+        )
+    with pytest.raises(ValueError, match="invalid_plausibility_acknowledgement"):
+        ledger.confirm(worker, p_final["batch_id"], True)
+
+    # Restore valid payload, then change ledger.gate_policy before final confirm -> fails closed
+    with ledger.transaction() as conn:
+        conn.execute(
+            update(conversation)
+            .where(conversation.c.worker_id == worker)
+            .values(payload_json=json.dumps(p_final))
+        )
+    ledger.gate_policy = GatePolicy(min_rate_inr=100, max_rate_inr=2000)
+    with pytest.raises(ValueError, match="gate_policy_changed"):
+        ledger.confirm(worker, p_final["batch_id"], True)
+    assert ledger.entries(worker) == [] and ledger.employers(worker) == []
+
+
+def test_retention_export_and_purge_preserve_and_clean_all_stage_confirmation_roles(tmp_path, clock):
+    manifest = tmp_path / "roles.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "high.wav": {"verbatim": "आज शर्मा जी के यहाँ काम किया पाँच हज़ार दिहाड़ी"},
+                "yes.wav": {"verbatim": "हाँ"},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    cfg = Settings(
+        _env_file=None,
+        gnani_mock=True,
+        mock_manifest=manifest,
+        data_dir=tmp_path,
+        db_url=f"sqlite:///{tmp_path / 'roles.db'}",
+    )
+    with TestClient(main.create_app(cfg)) as client:
+        prof = client.post("/api/profile", json={}).json()
+        worker_id = prof["worker_id"]
+        headers = {"Authorization": f"Bearer {prof['token']}"}
+
+        def send(name, seed):
+            res = client.post(
+                "/api/utterance", headers=headers, files={"audio": (f"{name}.wav", clip(seed), "audio/wav")}
+            )
+            assert res.status_code == 200
+            return res.json()
+
+        # First entry: IDENTITY -> PLAUSIBILITY -> FINAL -> COMMITTED
+        t1 = send("high", 1)
+        assert t1["confirmation_stage"] == "IDENTITY"
+        t2 = send("yes", 2)
+        assert t2["confirmation_stage"] == "PLAUSIBILITY"
+        t3 = send("yes", 3)
+        assert t3["confirmation_stage"] == "FINAL"
+        t4 = send("yes", 4)
+        assert t4["state"] == "COMMITTED"
+
+        # Second identical entry 1 minute later: PLAUSIBILITY -> DUPLICATE -> FINAL -> COMMITTED
+        clock[0] += timedelta(minutes=1)
+        d1 = send("high", 5)
+        assert d1["confirmation_stage"] == "PLAUSIBILITY"
+        d2 = send("yes", 6)
+        assert d2["confirmation_stage"] == "DUPLICATE"
+        d3 = send("yes", 7)
+        assert d3["confirmation_stage"] == "FINAL"
+        d4 = send("yes", 8)
+        assert d4["state"] == "COMMITTED"
+
+        ledger = client.app.state.ledger
+        head = ledger.integrity(worker_id)["head"]
+        entries_list = client.get("/api/ledger", headers=headers).json()
+        assert len(entries_list) == 2
+        assert [s["role"] for s in entries_list[0]["sources"]] == [
+            "STATEMENT",
+            "PLAUSIBILITY_CONFIRMATION",
+            "DUPLICATE_CONFIRMATION",
+            "CONFIRMATION",
+        ]
+        assert [s["role"] for s in entries_list[1]["sources"]] == [
+            "STATEMENT",
+            "IDENTITY_CONFIRMATION",
+            "PLAUSIBILITY_CONFIRMATION",
+            "CONFIRMATION",
+        ]
+
+        # Expire audio files > 30 days and run cleanup_audio
+        with ledger.transaction() as conn:
+            conn.execute(
+                update(utterances)
+                .where(utterances.c.worker_id == worker_id)
+                .values(created_at=(clock[0] - timedelta(days=31)).isoformat())
+            )
+        removed = cleanup_audio(ledger, tmp_path, 30)
+        assert removed == 8
+        exported = client.get("/api/export.json", headers=headers).json()
+        assert len(exported["utterances"]) == 8
+        assert len(exported["entries"][0]["sources"]) == 4
+        assert ledger.integrity(worker_id)["head"] == head
+
+        # Purge profile removes all entry_sources, entries, utterances, employers, audit rows
+        assert client.delete("/api/me", headers=headers).status_code == 204
+        with ledger.engine.connect() as conn:
+            assert conn.execute(select(entry_sources).where(entry_sources.c.worker_id == worker_id)).all() == []
+            assert conn.execute(select(audit).where(audit.c.worker_id == worker_id)).all() == []
+
+```
+
+---
+
+### 4.2 Required Updates to Existing Baseline Tests (UNRUN)
+
+1. **`backend/tests/test_api.py` (`test_large_total_readback_cannot_turn_a_successful_commit_into_conflict`):**
+* Speaks `"आज शर्मा जी के यहाँ तीन दिन काम किया पचास करोड़ दिहाड़ी"` (`rate_inr=500,000,000 > 3,000`). After `IDENTITY` yes, it now enters `PLAUSIBILITY` (`"इतनी दिहाड़ी? पक्का?"`) and requires a yes to advance to `FINAL` before the final commit yes.
+
+
+
+
+2. **`backend/tests/test_employer_api.py` (`test_explicit_different_name_never_uses_sole_known_employer` and `test_fuzzy_matches_use_canonical_employer_and_required_stage`):**
+* In `test_explicit_different_name_never_uses_sole_known_employer`, the test commits `"work.wav"` (`शर्मा जी`, 1 day, 500 rate) and immediately uploads `"work.wav"` again within 10 minutes (`known = upload(client, "work.wav")`). Because that second upload is an exact duplicate within the 10-minute window, its initial `confirmation_stage` is `"DUPLICATE"`.
+
+
+* In `test_fuzzy_matches_use_canonical_employer_and_required_stage`, the test seeds `"शर्मा जी"` with 1 day at 500 rate on today's date, and immediately uploads `"candidate.wav"` or `"auto.wav"` (both resolve to `"शर्मा जी"`, 1 day, 500 rate on today's date within 10 minutes). Therefore, `"candidate.wav"` goes `IDENTITY -> DUPLICATE -> FINAL`, and `"auto.wav"` goes `DUPLICATE -> FINAL`.
+
+
+
+
+
+```diff
+--- a/backend/tests/test_api.py
++++ b/backend/tests/test_api.py
+@@ -208,7 +208,13 @@
+     result = client.post(
+         "/api/utterance", headers=headers, files={"audio": ("large.wav", wav_bytes(), "audio/wav")}
+     ).json()
+     assert result["state"] == "AWAITING_CONFIRM", result
+-    result = acknowledge_identity(client, headers, result)
++    assert result["confirmation_stage"] == "IDENTITY"
++    result = client.post(
++        "/api/confirm", headers=headers, json={"batch_id": result["batch_id"], "answer": "yes"}
++    ).json()
++    assert result["confirmation_stage"] == "PLAUSIBILITY"
++    result = client.post(
++        "/api/confirm", headers=headers, json={"batch_id": result["batch_id"], "answer": "yes"}
++    ).json()
++    assert result["confirmation_stage"] == "FINAL"
+     response = client.post(
+         "/api/confirm", headers=headers, json={"batch_id": result["batch_id"], "answer": "yes"}
+     )
+
+```
+
+```diff
+--- a/backend/tests/test_employer_api.py
++++ b/backend/tests/test_employer_api.py
+@@ -112,7 +112,7 @@
+     final = answer(client, first).json()
+     assert answer(client, final).json()["state"] == "COMMITTED"
+     known = upload(client, "work.wav")
+-    assert known["confirmation_stage"] == "FINAL"
++    assert known["confirmation_stage"] == "DUPLICATE"
+     other = upload(client, "other.wav")
+     assert other["confirmation_stage"] == "IDENTITY"
+     assert "गुप्ता" in other["reply_text"]
+@@ -120,7 +120,7 @@
+     assert answer(client, known).status_code == 409
+ 
+ 
+-@pytest.mark.parametrize("clip,stage", [("candidate.wav", "IDENTITY"), ("auto.wav", "FINAL")])
++@pytest.mark.parametrize("clip,stage", [("candidate.wav", "IDENTITY"), ("auto.wav", "DUPLICATE")])
+ def test_fuzzy_matches_use_canonical_employer_and_required_stage(client, clip, stage):
+     ledger = client.app.state.ledger
+     worker = ledger.authenticate(client.headers["Authorization"].split()[1])
+@@ -135,6 +135,10 @@
+     assert proposal["ops_preview"][0]["employer"] == "शर्मा जी"
+     if stage == "IDENTITY":
+         proposal = answer(client, proposal).json()
+         assert len(ledger.entries(worker)) == 1
++        assert proposal["confirmation_stage"] == "DUPLICATE"
++    proposal = answer(client, proposal).json()
++    assert proposal["confirmation_stage"] == "FINAL"
++    assert len(ledger.entries(worker)) == 1
+     assert answer(client, proposal).json()["state"] == "COMMITTED"
+     assert {entry["employer_id"] for entry in ledger.entries(worker)} == {employer_id}
+     assert len(ledger.employers(worker)) == 1
+
+```
+
+---
+
+## 5. Coordinator Integration Checklist
+
+* **Preserved Features & Files:**
+* `UTTERANCE_RETRY_LIMIT`, `utterances.retry_count` migration, and pre-speech retry reservation in `backend/app/main.py`, `backend/app/config.py`, `backend/app/ledger/models.py`, and `backend/app/ledger/migrations.py` are completely preserved.
+
+
+* `ProfileLocks`, post-acquisition profile-existence check, `cleanup_tts_cache`, and the 5-minute TTL cache reuse margin in `gnani/tts.py` are untouched.
+
+
+* Canonical `entries` columns and `entry_hash()` in `backend/app/ledger/hashchain.py` are untouched.
+
+
+
+
+* **Coordinator Verification Commands (UNRUN):**
+* `.venv/Scripts/python.exe -m pytest backend/tests -q --basetemp=data/pytest-part2` (**UNRUN**)
+* `.venv/Scripts/python.exe -m ruff check backend scripts eval` (**UNRUN**)
+* `npm --prefix frontend run build` (**UNRUN**)

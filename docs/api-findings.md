@@ -1,5 +1,20 @@
 # Gnani API findings
 
+## Documentation refresh — 2026-10-29
+
+Read the official STT/TTS REST pages linked below again. STT now documents a
+30-second maximum and optional `model=prisma-v3.0`; omitting `model` selects
+Prisma v2.5. Current code omits it and browser recording stops at 25 seconds.
+The older >60-second checklist item below is superseded by this documented
+30-second boundary for future separately authorized limit probes.
+TTS introductory samples still show v2.5; configured v3.0 compatibility remains
+unmeasured. See `gnani-live-readiness.md` for the bounded verification sequence.
+
+Measured behaviour: no live calls, model verification, credit measurement or
+speech-quality measurements in this refresh. Evon's Hugging Face model card
+documents text input/output and Odia support; it does not establish Odia STT/TTS
+quality for Hisaab. Evon is not integrated.
+
 Recorded 2026-10-26. **No live API calls have been made. No credits have been measured or spent by this implementation session.** Local mock and HTTP contract tests establish application behaviour only.
 
 ## Documentation read
