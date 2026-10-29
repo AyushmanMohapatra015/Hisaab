@@ -11,6 +11,7 @@ from pathlib import Path
 import httpx
 from app.audio.convert import convert_to_wav
 from app.config import Settings
+from app.evaluation.corpus import validate_corpus
 from app.gnani.credits import CallBudget
 from app.gnani.stt import STT
 from app.gnani.transport import Transport
@@ -38,9 +39,10 @@ async def run(args):
         raise SystemExit("--live requires GNANI_MOCK=0, credentials and an explicit HTTP-attempt budget")
     if not args.live:
         cfg.gnani_mock = True
-    labels = sorted(args.corpus.glob("*.json"))
-    if not labels:
-        raise SystemExit("No labelled corpus JSON found; no metrics generated and no calls made.")
+    try:
+        labels = validate_corpus(args.corpus)
+    except ValueError as exc:
+        raise SystemExit(f"{exc}; no provider calls made.") from None
     cache = Path("eval/cache")
     cache.mkdir(parents=True, exist_ok=True)
     rows = []

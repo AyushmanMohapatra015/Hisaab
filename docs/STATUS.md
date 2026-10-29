@@ -94,6 +94,12 @@ layout inspection remains pending; native PDF generation succeeds in Docker.
 
 ## Next implementation work
 
+Next external major assignment: `docs/agents/AGENT1_SPEECH_PART_A.md`, packaged
+in three small `Agent1/Speech/PART_A_*.md` attachments. Part B comparison and
+conversation replay assignment is queued until A integration. New local corpus
+preflight runs before provider work; eight focused validation/evaluation checks
+pass. See `docs/changes/corpus-preflight.md`. Prisma v2.5 remains default.
+
 Independent evaluation work: fixed filename-dependent mock transcript cache
 collisions and added allowlisted per-run provenance metadata/source hashes.
 Synthetic cache-isolation and reuse regression passes; no live calls or real
