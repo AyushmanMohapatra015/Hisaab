@@ -83,8 +83,10 @@ def test_eval_fixture_report_is_labelled_mock_and_does_not_claim_live_results(tm
     metadata = json.loads(report.with_suffix(".meta.json").read_text(encoding="utf-8"))
     assert metadata["mock"] is True
     assert metadata["run_mode"] == "mock"
+    assert metadata["cache_source"] == "mock"
     assert metadata["provider_model_verified"] is False
     assert metadata["live_cache_misses"] == 0
+    assert "N/A (mock)" in report.read_text(encoding="utf-8")
     assert len(metadata["labels"]) == 2
     assert "gnani_api_key" not in metadata
     repeated = subprocess.run(

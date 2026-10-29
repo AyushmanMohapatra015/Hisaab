@@ -46,11 +46,14 @@ class STT:
         boost_explicit = (
             "stt_boost_score" in self.settings.model_fields_set and self.settings.stt_boost_score is not None
         )
+        effective_boost = (
+            self.settings.effective_v25_boost_score() if requested_model == DEFAULT_STT_MODEL else None
+        )
         data = build_stt_form_data(
             model=requested_model,
             language_code=self.settings.stt_language,
             mode=mode,
-            boost_score=self.settings.stt_boost_score if requested_model == DEFAULT_STT_MODEL else None,
+            boost_score=effective_boost,
             boost_score_explicit=boost_explicit,
             employers=employers,
             topic=effective_topic,

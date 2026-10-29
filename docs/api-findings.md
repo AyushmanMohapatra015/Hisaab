@@ -14,6 +14,11 @@ Explicit model selection and provenance are now implemented in `backend/app/gnan
 - Outbound `prisma-v3.0` sends `model="prisma-v3.0"`, `language_code="hi-IN"`, explicit `format="verbatim"` (because v3.0 defaults `hi-IN` without `format` to `transcribe` digits), `keyterms` (JSON array up to 200 items), and optional `topic`/`speaker_names`/`previous_text`, while rejecting explicit `bias_score` configuration and omitting `itn_native_numerals`.
 - `Transcript` records `requested_model`, `observed_model`, and `model_provenance` (`mock_unverified`, `unknown_response_model`, or `verified_match`). Mismatched response `model` raises `SpeechError("stt_model_mismatch")`.
 - Measured behaviour: **No live API calls have been made.** Offline contract and evaluation tests are UNRUN/synthetic only.
+- Part B1 evaluation hardening and paired comparison (`backend/app/evaluation/runtime.py`, `backend/app/evaluation/compare.py`, `eval/compare_models.py`):
+  - `STT_V25_BOOST_SCORE` configures `prisma-v2.5` `bias_score` without conflicting with `prisma-v3.0`, whereas explicitly setting `STT_BOOST_SCORE` with `prisma-v3.0` continues to fail closed (`ValueError`).
+  - `--cache-source {mock,live}` separates cache identity from network permission so `--cache-only --cache-source live` reads verified live caches offline with zero credentials, zero network transport construction, and zero `usage.db` writes.
+  - Live STT timing wraps `transport.post` (including upload transfer, retries, and backoff waits); cached timings are labelled historical and mock timings (`0 ms`) are excluded from provider latency summaries.
+  - Measured behaviour remains unchanged: **zero live API calls, zero human audio recordings, and zero provider accuracy/latency numbers are claimed.**
 
 ## Documentation refresh — 2026-10-29
 
@@ -63,3 +68,5 @@ Auth is `X-API-Key-ID`; keys stay server-side. The introduction still emphasizes
 The fixture smoke test prints both scripted transcript formats and saves a valid WAV beep. Retry tests simulate two 503 responses followed by success, and prove 400/401/403 are not retried. TTS cache tests prove repeated phrases use no additional HTTP attempts. Every attempt, including retries, is reserved against a persistent local cap. Mock output and live caches are separated.
 
 This does not verify provider support, billable credit units, speech quality, response latency, noise tolerance or pronunciation. `provider_credit_balance` stays null. G0 cannot be assessed without real recordings; do not claim it passed.
+
+Coordinator verification: B1 offline regression suite now 577 passed, 5 skipped. Official REST documentation re-read during integration. No live behavior measured; previous UNRUN labels refer to the external agent only.

@@ -175,3 +175,11 @@ Part B split into B1 (evaluation correctness and paired comparison) and B2
 identified cache-only live-source selection, whole-plan context validation, failure
 checkpoints and retry-aware per-run budgets as B1 requirements, not completed
 capabilities. See docs/changes/speech-review-and-handoff.md.
+
+2026-10-29: Prepared a focused keypad clarification proposal assignment in docs/agents/KEYPAD_PACKET.md (copy: Agent_Keypad/TASK.md). Scope is missing rate/amount only; typed provenance must extend G1 honestly and retain final confirmation. No keypad application code has been integrated. Agent 1 speech evaluation remains independent.
+
+2026-10-29: Corrected keypad handoff for an external web agent. Agent_Keypad/UPLOAD_01.md through UPLOAD_07.md embed 32 complete source files and instructions; original-byte hashes and contents verified. Builder: scripts/prepare_keypad_packet.py. Return proposals in chat; coordinator saves Responses_Keypad/KEYPAD_RESPONSE.md and reviews before integration. No terminal or repository access is assumed.
+
+2026-10-29: Reviewed Agent_Keypad/KEYPAD_RESPONS.txt. Useful partial proposal; backend typed provenance is plan-only and UI has silent numeric sanitization/session-race issues. No application code integrated. Prepared backend-first continuation in docs/agents/KEYPAD_FOLLOWUP.md and Agent_Keypad/FOLLOWUP.md; see docs/changes/keypad-review.md.
+
+2026-10-29: Speech Part B1 integrated with coordinator context/URL fixes and resume fingerprint hardening. Full offline backend suite: 577 passed, 5 skipped; Ruff/whitespace pass. Paired CLI and collection guide ready; no live calls or accuracy claims. See docs/changes/speech-part-b1.md. Conversation replay B2 remains queued.

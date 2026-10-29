@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     stt_language: str = "hi-IN"
     stt_dual_pass: bool = False
     stt_boost_score: float | None = 1.0
+    stt_v25_boost_score: float = 1.0
     stt_topic: str = ""
     tts_model: str = "timbre-v3.0"
     tts_voice: str = "Shivani"
@@ -88,6 +89,22 @@ class Settings(BaseSettings):
             duplicate_window_seconds=self.duplicate_window_seconds,
         )
 
+    def effective_v25_boost_score(self) -> float:
+        if "stt_boost_score" in self.model_fields_set and self.stt_boost_score is not None:
+            return self.stt_boost_score
+        if "stt_boost_score" in self.model_fields_set and self.stt_boost_score is None:
+            raise ValueError("Unsupported STT_BOOST_SCORE")
+        return self.stt_v25_boost_score
+
+    def model_copy_for_stt(self, model: str, *, topic: str | None = None) -> "Settings":
+        """Copy settings for a model, preserving explicit configuration."""
+        copy = self.model_copy(deep=True)
+        copy.stt_model = validate_stt_model(model)
+        if topic is not None:
+            copy.stt_topic = topic
+        copy.validate_config()
+        return copy
+
     @model_validator(mode="after")
     def validate_config(self):
         if self.tts_model != "timbre-v3.0" or self.tts_voice not in V3_VOICES:
@@ -96,13 +113,16 @@ class Settings(BaseSettings):
             raise ValueError("TTS_CONTAINER must be wav or mp3")
         self.stt_model = validate_stt_model(self.stt_model)
         self.stt_language = validate_stt_language(self.stt_language)
+        if (
+            self.stt_v25_boost_score is None
+            or isinstance(self.stt_v25_boost_score, bool)
+            or self.stt_v25_boost_score not in ALLOWED_V25_BOOST_SCORES
+        ):
+            raise ValueError("Unsupported STT_V25_BOOST_SCORE")
         boost_explicit = "stt_boost_score" in self.model_fields_set and self.stt_boost_score is not None
         if self.stt_model == DEFAULT_STT_MODEL:
-            if (
-                self.stt_boost_score is None
-                or isinstance(self.stt_boost_score, bool)
-                or self.stt_boost_score not in ALLOWED_V25_BOOST_SCORES
-            ):
+            v25_boost = self.effective_v25_boost_score()
+            if v25_boost is None or isinstance(v25_boost, bool) or v25_boost not in ALLOWED_V25_BOOST_SCORES:
                 raise ValueError("Unsupported STT_BOOST_SCORE")
         elif boost_explicit:
             raise ValueError("Prisma v3.0 ignores bias_score; do not set STT_BOOST_SCORE with prisma-v3.0")
@@ -110,7 +130,7 @@ class Settings(BaseSettings):
             model=self.stt_model,
             language_code=self.stt_language,
             mode="verbatim",
-            boost_score=self.stt_boost_score if self.stt_model == DEFAULT_STT_MODEL else None,
+            boost_score=self.effective_v25_boost_score() if self.stt_model == DEFAULT_STT_MODEL else None,
             boost_score_explicit=boost_explicit,
             topic=self.stt_topic,
         )
