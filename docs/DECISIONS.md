@@ -41,3 +41,4 @@
 | 2026-10-28 | Use external Agent 1 for substantial sequential packets and this workspace for review/integration | User requested one integration stream and reduced internal subagent use to conserve their budget |
 | 2026-10-29 | Integrate corrected Part 2 pure policy before confirmation-stage adapters | Response contains two versions; isolate financial calculations and test boundaries before accepting audit/source transitions |
 | 2026-10-29 | Keep Evon optional and disabled pending a separate evaluated integration | Current product uses Prisma/Timbre; Evon text-language support alone does not establish Odia speech support |
+| 2026-10-29 | Validate warning policy at Settings startup before integrating stage adapters | Reject boolean/float integer coercion and inconsistent thresholds; configuration acceptance alone does not establish worker-facing gate enforcement |

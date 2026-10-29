@@ -8,6 +8,12 @@ wired into confirmation stages; G3/G6 remain pending end-to-end integration.
 Live speech/Evon readiness and human prerequisites are recorded in
 `docs/gnani-live-readiness.md`. No live calls or Evon deployment occurred.
 
+Warning-policy settings now validate before numeric coercion and construct the
+pure GatePolicy; 58 new settings cases pass. Configuration adapters are accepted,
+but ledger/API stage adapters remain pending and do not consume these settings
+yet. See `docs/changes/gate-settings.md`. Statement uploads remain previews until
+the complete safety integration is accepted and their source snapshots refreshed.
+
 **Current milestone: runnable offline vertical slice with integrated animated landing page and separate worker app. The complete challenge submission and all P0 acceptance criteria are not yet done.**
 
 ## Implemented
@@ -26,6 +32,11 @@ Live speech/Evon readiness and human prerequisites are recorded in
 - Supporting work: twelve-item live API checklist, 60 bilingual situation cards, user-test template, decisions and Windows troubleshooting.
 
 ## Verification
+
+- **451 backend tests pass**, five Windows symlink cases skipped, after strict
+  gate-settings validation (58 added cases). Ruff and whitespace checks pass.
+  Existing TestClient deprecation warning remains. No browser or live speech
+  checks were needed for this configuration-only integration.
 
 - **2026-10-29: 393 backend tests pass**, five Windows symlink cases skipped;
   Ruff and whitespace checks pass. This includes 20 new pure gate-policy cases.

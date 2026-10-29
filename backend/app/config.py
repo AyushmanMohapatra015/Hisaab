@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 V3_VOICES = frozenset(
@@ -34,6 +34,49 @@ class Settings(BaseSettings):
     audio_retention_days: int = Field(default=30, ge=1)
     llm_provider: str = "none"
     mock_manifest: Path = Path("backend/tests/fixtures/stt.json")
+    plausibility_min_rate_inr: int = Field(default=100, ge=1)
+    plausibility_max_rate_inr: int = Field(default=3000, ge=1)
+    plausibility_min_days: float = Field(default=0.5, ge=0.5)
+    plausibility_max_days: float = Field(default=31.0, ge=0.5)
+    plausibility_max_payment_inr: int = Field(default=100000, ge=1)
+    duplicate_window_seconds: int = Field(default=600, ge=1)
+
+    @field_validator(
+        "plausibility_min_rate_inr",
+        "plausibility_max_rate_inr",
+        "plausibility_max_payment_inr",
+        "duplicate_window_seconds",
+        mode="before",
+    )
+    @classmethod
+    def validate_integer_gate_bound(cls, value):
+        if type(value) is int:
+            return value
+        if isinstance(value, str):
+            stripped = value.strip()
+            digits = stripped[1:] if stripped.startswith(("+", "-")) else stripped
+            if digits and digits.isascii() and digits.isdigit():
+                return int(stripped)
+        raise ValueError("Gate integer bounds require integers or decimal integer strings")
+
+    @field_validator("plausibility_min_days", "plausibility_max_days", mode="before")
+    @classmethod
+    def validate_day_gate_bound(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Gate duration bounds cannot be booleans")
+        return value
+
+    def gate_policy(self):
+        from app.ledger.gates import GatePolicy
+
+        return GatePolicy(
+            min_rate_inr=self.plausibility_min_rate_inr,
+            max_rate_inr=self.plausibility_max_rate_inr,
+            min_days=self.plausibility_min_days,
+            max_days=self.plausibility_max_days,
+            max_payment_inr=self.plausibility_max_payment_inr,
+            duplicate_window_seconds=self.duplicate_window_seconds,
+        )
 
     @model_validator(mode="after")
     def validate_config(self):
@@ -49,4 +92,5 @@ class Settings(BaseSettings):
             raise ValueError("STT_DUAL_PASS requires cross-pass gating, which is not implemented yet")
         if self.llm_provider != "none":
             raise ValueError("LLM fallback is not implemented; use LLM_PROVIDER=none")
+        self.gate_policy()
         return self
