@@ -599,7 +599,31 @@ def specimen_statements() -> dict[str, StatementData]:
         generated_at=fixed_time,
     )
 
+    # 3. No-period-rows specimen with opening/closing carry-forward and empty-month notice
+    empty_month = build_statement_data(
+        worker_id="worker-specimen-3",
+        worker_name=None,
+        employer_id="emp-specimen-3",
+        employer_name="द्वारकाधीश कंस्ट्रक्शन एंड फ़ाउंडेशन वर्कर्स",
+        month="2026-10",
+        active_entries=[
+            dict(
+                id="em-prior-adv",
+                seq=1,
+                employer_id="emp-specimen-3",
+                kind="ADVANCE",
+                work_date="2026-09-20",
+                days=None,
+                rate_inr=None,
+                amount_inr=450,
+            )
+        ],
+        chain_head="fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+        generated_at=fixed_time,
+    )
+
     return {
         "conjunct_negative": conjunct_negative,
         "multipage": multipage,
+        "empty_month": empty_month,
     }

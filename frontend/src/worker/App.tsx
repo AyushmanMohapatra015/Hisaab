@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, mockAudio, sessionExpiredEvent } from '../api'
+import { ApiError, api, apiStatementPdf, mockAudio, sessionExpiredEvent } from '../api'
 import { hi } from '../strings.hi'
 import './style.css'
 
@@ -9,6 +9,26 @@ type Entry = {id: string; kind: string; work_date: string; amount_inr: number; s
 type Health = {mock: boolean; confirm_by_voice: boolean}
 const money = (n: number) => new Intl.NumberFormat('hi-IN', {style: 'currency', currency: 'INR', maximumFractionDigits: 0}).format(n)
 type Session = { token: string | null; controller: AbortController }
+type PreparedStatement = {
+  employerId: string
+  month: string
+  filename: string
+  url: string
+  file: File | null
+  canShare: boolean
+}
+const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/
+function currentIstMonth(): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+  }).formatToParts(new Date())
+  const year = parts.find(p => p.type === 'year')?.value ?? '2026'
+  const month = parts.find(p => p.type === 'month')?.value ?? '10'
+  const candidate = `${year}-${month}`
+  return MONTH_PATTERN.test(candidate) ? candidate : '2026-10'
+}
 const cancelled = () => new DOMException('Session changed', 'AbortError')
 const isCancelled = (error: unknown) => error instanceof DOMException && error.name === 'AbortError'
 
@@ -28,6 +48,10 @@ export function App() {
   const [purging, setPurging] = useState(false)
   const [seconds, setSeconds] = useState(0)
   const [integrity, setIntegrity] = useState('')
+  const [statementMonth, setStatementMonth] = useState<string>(() => currentIstMonth())
+  const [statementLoading, setStatementLoading] = useState(false)
+  const [statementError, setStatementError] = useState('')
+  const [preparedStatement, setPreparedStatement] = useState<PreparedStatement | null>(null)
   const audio = useRef<HTMLAudioElement>(null)
   const recorder = useRef<MediaRecorder | null>(null)
   const stream = useRef<MediaStream | null>(null)
@@ -38,10 +62,37 @@ export function App() {
   const captureVersion = useRef(0)
   const requestingMic = useRef(false)
   const session = useRef<Session>({token: profileToken, controller: new AbortController()})
+  const statementController = useRef<AbortController | null>(null)
+  const statementSeq = useRef(0)
+  const sharingStatement = useRef(false)
+  const statementUrl = useRef<string | null>(null)
+  const selectedRef = useRef<Employer | null>(null)
+  const monthRef = useRef<string>(statementMonth)
+  selectedRef.current = selected
+  monthRef.current = statementMonth
 
   function current(context: Session) {
     return mounted.current && context === session.current && !context.controller.signal.aborted
       && context.token === localStorage.getItem('hisaab-token')
+  }
+  function revokeStatementUrl() {
+    if (statementUrl.current) {
+      URL.revokeObjectURL(statementUrl.current)
+      statementUrl.current = null
+    }
+  }
+  function clearStatement() {
+    statementSeq.current += 1
+    if (statementController.current) {
+      statementController.current.abort()
+      statementController.current = null
+    }
+    revokeStatementUrl()
+    if (mounted.current) {
+      setStatementLoading(false)
+      setStatementError('')
+      setPreparedStatement(null)
+    }
   }
   function cancelMedia() {
     captureVersion.current += 1
@@ -75,6 +126,7 @@ export function App() {
   function resetSession(token: string | null, message = '') {
     renewSession(token)
     cancelMedia()
+    clearStatement()
     setProfileToken(token)
     setEmployers([]); setTurn(null); setSelected(null); setEntries([])
     setScreen('home'); setDeleting(false); setPurging(false); setIntegrity('')
@@ -120,6 +172,7 @@ export function App() {
       mounted.current = false
       session.current.controller.abort()
       cancelMedia()
+      clearStatement()
       window.removeEventListener(sessionExpiredEvent, expired)
       window.removeEventListener('storage', changed)
     }
@@ -132,6 +185,7 @@ export function App() {
 
   async function receive(result: Turn, context = session.current) {
     if (!current(context)) return
+    if (result.state === 'COMMITTED') clearStatement()
     setTurn(result); setError(''); setStatus('idle'); confirmation.current = result.state === 'AWAITING_CONFIRM'
     if (result.state === 'COMMITTED') navigator.vibrate?.(70)
     if (result.reply_audio_url && audio.current) {
@@ -218,8 +272,144 @@ export function App() {
     const context = session.current
     try {
       const value = await request<Entry[]>(`/api/ledger?employer_id=${employer.id}`, {}, context)
-      if (current(context)) { setEntries(value); setSelected(employer); setScreen('ledger') }
+      if (current(context)) {
+        clearStatement()
+        const latestMonth = value.find(e => e.kind !== 'VOID' && e.status !== 'VOIDED')?.work_date.slice(0, 7)
+        const initialMonth = latestMonth && MONTH_PATTERN.test(latestMonth) ? latestMonth : currentIstMonth()
+        monthRef.current = initialMonth
+        selectedRef.current = employer
+        setStatementMonth(initialMonth)
+        setEntries(value)
+        setSelected(employer)
+        setScreen('ledger')
+      }
     } catch (error) { failed(error) }
+  }
+  function changeStatementMonth(nextMonth: string) {
+    clearStatement()
+    monthRef.current = nextMonth
+    setStatementMonth(nextMonth)
+  }
+  function mapStatementError(err: unknown): string {
+    if (!navigator.onLine) return hi.offline
+    if (err instanceof ApiError) {
+      if (err.detail.startsWith('invalid_pdf_')) return hi.statementError
+      if (err.detail === 'pdf_renderer_busy') return hi.statementBusy
+      if (err.status === 503) return hi.statementUnavailable
+      if (err.status === 413) return hi.statementTooLarge
+    }
+    return hi.statementError
+  }
+  async function prepareStatement() {
+    const context = session.current
+    const employer = selectedRef.current
+    const targetMonth = monthRef.current
+    if (!employer || !context.token || !current(context) || statementLoading) return
+    if (!MONTH_PATTERN.test(targetMonth)) {
+      setStatementError(hi.statementError)
+      return
+    }
+    clearStatement()
+    const reqId = ++statementSeq.current
+    const controller = new AbortController()
+    statementController.current = controller
+    const onSessionAbort = () => controller.abort()
+    context.controller.signal.addEventListener('abort', onSessionAbort, { once: true })
+    setStatementLoading(true)
+    setStatementError('')
+    try {
+      const { blob, filename } = await apiStatementPdf(employer.id, targetMonth, controller.signal)
+      if (
+        !current(context) ||
+        controller.signal.aborted ||
+        reqId !== statementSeq.current ||
+        selectedRef.current?.id !== employer.id ||
+        monthRef.current !== targetMonth
+      ) {
+        return
+      }
+      let file: File | null = null
+      let canShare = false
+      try {
+        file = new File([blob], filename, { type: 'application/pdf' })
+        canShare = Boolean(
+          typeof navigator.share === 'function' &&
+            typeof navigator.canShare === 'function' &&
+            navigator.canShare({ files: [file] }),
+        )
+      } catch {
+        file = null
+        canShare = false
+      }
+      const url = URL.createObjectURL(blob)
+      statementUrl.current = url
+      setPreparedStatement({
+        employerId: employer.id,
+        month: targetMonth,
+        filename,
+        url,
+        file,
+        canShare,
+      })
+      setStatementLoading(false)
+    } catch (err) {
+      if (
+        !current(context) ||
+        controller.signal.aborted ||
+        isCancelled(err) ||
+        reqId !== statementSeq.current ||
+        selectedRef.current?.id !== employer.id ||
+        monthRef.current !== targetMonth
+      ) {
+        return
+      }
+      setStatementLoading(false)
+      setStatementError(mapStatementError(err))
+    } finally {
+      context.controller.signal.removeEventListener('abort', onSessionAbort)
+      if (statementController.current === controller) statementController.current = null
+    }
+  }
+  function downloadPreparedStatement() {
+    if (
+      !current(session.current) ||
+      !preparedStatement ||
+      !selected ||
+      preparedStatement.employerId !== selected.id ||
+      preparedStatement.month !== statementMonth
+    ) {
+      return
+    }
+    const link = document.createElement('a')
+    link.href = preparedStatement.url
+    link.download = preparedStatement.filename
+    link.click()
+  }
+  async function sharePreparedStatement() {
+    const context = session.current
+    const sequence = statementSeq.current
+    if (
+      !current(context) || sharingStatement.current ||
+      !preparedStatement?.file ||
+      !preparedStatement.canShare ||
+      !selected ||
+      preparedStatement.employerId !== selected.id ||
+      preparedStatement.month !== statementMonth
+    ) {
+      return
+    }
+    sharingStatement.current = true
+    try {
+      await navigator.share({
+        files: [preparedStatement.file],
+        title: `${hi.statement} · ${selected.name}`,
+      })
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return
+      if (current(context) && sequence === statementSeq.current) setStatementError(hi.statementError)
+    } finally {
+      sharingStatement.current = false
+    }
   }
   async function start() {
     const context = session.current
@@ -237,6 +427,7 @@ export function App() {
     // Cancel the old session's requests and discard any active recording before
     // deletion starts. Its onstop callback must never upload discarded audio.
     const context = renewSession(session.current.token)
+    clearStatement()
     cancelMedia(); setPurging(true); setStatus('uploading')
     try {
       await request('/api/me', {method:'DELETE'}, context)
@@ -277,10 +468,20 @@ export function App() {
   }
   const busy = purging || status === 'uploading' || status === 'listening'
   const total = employers.reduce((sum, e) => sum+e.balance_inr, 0)
+  const activeMonthEntries = entries.filter(
+    e => e.kind !== 'VOID' && e.status !== 'VOIDED' && e.work_date.startsWith(`${statementMonth}-`),
+  )
+  const validPrepared =
+    preparedStatement &&
+    selected &&
+    preparedStatement.employerId === selected.id &&
+    preparedStatement.month === statementMonth
+      ? preparedStatement
+      : null
 
   return <div className="app">
     <header><a className="brand" href="/" aria-label={hi.brand}><span className="brand-icon">▤</span>{hi.brand}<small>HISAAB</small></a>
-      {started && <button className="quiet" onClick={() => {setScreen(screen === 'settings' ? 'home' : 'settings'); setDeleting(false)}}>{screen === 'settings' ? hi.back : hi.settings}</button>}</header>
+      {started && <button className="quiet" onClick={() => {clearStatement(); setScreen(screen === 'settings' ? 'home' : 'settings'); setDeleting(false)}}>{screen === 'settings' ? hi.back : hi.settings}</button>}</header>
     <main>
       {health?.mock && <div className="mock-note">{hi.mock}</div>}
       {!started ? <section className="welcome"><p className="eyebrow">{hi.private}</p><h1>{hi.tagline}</h1><p>{hi.welcome}</p><p>{hi.intro}</p>
@@ -289,7 +490,27 @@ export function App() {
         {screen === 'home' && <><p className="eyebrow">{hi.private}</p><h1>{hi.home}</h1><section className="total"><div><span>{hi.balance}</span><strong>{money(total)}</strong></div><span className="seal" aria-hidden="true">✓</span><p>{hi.tagline}</p></section>
           <div className="section-heading"><h2>{hi.employerTitle}</h2><span>{employers.length}</span></div><p className="hint">{hi.employerHint}</p>
           {employers.length ? <div className="employer-list">{employers.map(e=><button className="employer" key={e.id} onClick={()=>void openLedger(e)}><span className="avatar">{e.name[0]}</span><span><strong>{e.name}</strong><small>{e.days_total} {hi.days}</small></span><span className="amount">{money(e.balance_inr)}<small>{hi.balance} ↗</small></span></button>)}</div> : <section className="empty"><span aria-hidden="true">▤</span><h2>{hi.empty}</h2><p>{hi.example}</p></section>}</>}
-        {screen === 'ledger' && <><button className="quiet" onClick={()=>setScreen('home')}>{hi.back}</button><h1>{selected?.name}</h1><h2>{hi.ledger}</h2>
+        {screen === 'ledger' && <><button className="quiet" onClick={()=>{clearStatement(); setScreen('home')}}>{hi.back}</button><h1>{selected?.name}</h1>
+          {selected && <section className="statement-box" aria-label={hi.statement}>
+            <div className="statement-header"><h2>{hi.statement}</h2><small>{selected.name}</small></div>
+            <div className="statement-controls">
+              <label htmlFor="statement-month">{hi.statementMonth}</label>
+              <input id="statement-month" type="month" value={statementMonth} disabled={busy} onChange={e=>changeStatementMonth(e.target.value)}/>
+              <button className="primary" disabled={busy || statementLoading || !statementMonth} onClick={()=>void prepareStatement()}>
+                {statementLoading ? hi.statementPreparing : hi.statementPrepare}
+              </button>
+            </div>
+            {!activeMonthEntries.length && <p className="hint" role="note">{hi.statementEmptyMonth}</p>}
+            {validPrepared && <div className="statement-ready" role="status">
+              <p>{hi.statementReady} ({validPrepared.month})</p>
+              <div className="statement-actions">
+                <button className="yes" disabled={busy} onClick={downloadPreparedStatement}>{hi.statementDownload}</button>
+                {validPrepared.canShare && <button disabled={busy} onClick={()=>void sharePreparedStatement()}>{hi.statementShare}</button>}
+              </div>
+            </div>}
+            {statementError && <p className="error" role="alert">{statementError}</p>}
+          </section>}
+          <h2>{hi.ledger}</h2>
           {!entries.length && <p>{hi.noEntries}</p>}{entries.map(e=><article className="entry" key={e.id}><small>{e.work_date} · {e.status === 'VOIDED' ? hi.voided : ''}</small><div><strong>{e.kind === 'WORK' ? hi.work : e.kind === 'PAYMENT' ? hi.payment : e.kind === 'ADVANCE' ? hi.advance : hi.void}</strong><strong>{money(e.amount_inr)}</strong></div>
             {e.audio_url && <button disabled={busy} onClick={()=>void replay(e.audio_url!)}>{hi.original}</button>}
             {e.kind !== 'VOID' && e.status !== 'VOIDED' && <button disabled={busy} onClick={()=>void runTurn(`/api/entries/${e.id}/void`)}>{hi.undo}</button>}</article>)}</>}

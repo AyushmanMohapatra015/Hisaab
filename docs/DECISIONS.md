@@ -47,3 +47,4 @@
 | 2026-10-29 | Accept statement backend with bounded snapshots and one render slot retained through cancellation | 543 backend tests pass and native Docker rendering succeeds; visual Hindi review remains Part B; no persistent PDF artifacts |
 | 2026-10-29 | Supply truncated Part B input as smaller complete-file supplements from its original snapshot | Preserve authoritative source rather than mixing revisions; evaluate Prisma v3.0 before changing the STT default |
 | 2026-10-29 | Version evaluation caches and record allowlisted run metadata | Prevent filename-dependent mock transcript collisions and preserve reproducible report inputs without exposing credentials |
+| 2026-10-29 | Integrate Part B with current-session checks and immediate PDF invalidation after writes | 22 desktop/phone browser checks and 19 statement tests pass; sharing is user-triggered; native font/page matrix recorded with visual approval still pending |

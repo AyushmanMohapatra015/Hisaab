@@ -1,5 +1,23 @@
 export const sessionExpiredEvent = 'hisaab-session-expired'
 
+export class ApiError extends Error {
+  status: number
+  detail: string
+  constructor(status: number, detail = `request_${status}`) {
+    super(detail)
+    this.status = status
+    this.detail = detail
+  }
+}
+
+const SAFE_FILENAME_RE = /^[A-Za-z0-9._-]+\.pdf$/
+
+function parseDispositionFilename(header: string | null, fallback: string): string {
+  const match = header?.match(/filename="?([^";\r\n]+)"?/i)
+  const candidate = match?.[1]?.trim() ?? ''
+  return SAFE_FILENAME_RE.test(candidate) ? candidate : fallback
+}
+
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers)
   const token = localStorage.getItem('hisaab-token')
@@ -15,6 +33,56 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     throw new Error(`request_${response.status}`)
   }
   return response.status === 204 ? undefined as T : response.json()
+}
+
+export async function apiStatementPdf(
+  employerId: string,
+  month: string,
+  signal?: AbortSignal,
+): Promise<{ blob: Blob; filename: string }> {
+  const headers = new Headers()
+  const token = localStorage.getItem('hisaab-token')
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  const params = new URLSearchParams({ employer_id: employerId, month })
+  const response = await fetch(`/api/statement.pdf?${params.toString()}`, {
+    method: 'GET',
+    headers,
+    cache: 'no-store',
+    signal,
+  })
+  if (!response.ok) {
+    if (response.status === 401 && token && localStorage.getItem('hisaab-token') === token) {
+      localStorage.removeItem('hisaab-token')
+      window.dispatchEvent(new CustomEvent(sessionExpiredEvent, { detail: { token } }))
+    }
+    let detail = `request_${response.status}`
+    try {
+      const body = (await response.json()) as { detail?: unknown }
+      if (typeof body?.detail === 'string' && body.detail) detail = body.detail
+    } catch {
+      /* Non-JSON error body falls back to status code. */
+    }
+    throw new ApiError(response.status, detail)
+  }
+  const contentType = (response.headers.get('content-type') || '').toLowerCase()
+  if (contentType.split(';')[0].trim() !== 'application/pdf') {
+    throw new ApiError(503, 'invalid_pdf_content_type')
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  if (
+    bytes.byteLength < 100 || bytes.byteLength > 4 * 1024 * 1024 ||
+    bytes[0] !== 0x25 ||
+    bytes[1] !== 0x50 ||
+    bytes[2] !== 0x44 ||
+    bytes[3] !== 0x46 ||
+    bytes[4] !== 0x2d
+  ) {
+    throw new ApiError(503, 'invalid_pdf_signature')
+  }
+  const safeEmp = employerId.replace(/[^A-Za-z0-9_-]+/g, '').slice(0, 8) || 'emp'
+  const fallback = `hisaab-statement-${month}-${safeEmp}.pdf`
+  const filename = parseDispositionFilename(response.headers.get('content-disposition'), fallback)
+  return { blob: new Blob([bytes], { type: 'application/pdf' }), filename }
 }
 
 export function mockAudio(): Blob {
