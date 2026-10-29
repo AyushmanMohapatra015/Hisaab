@@ -88,6 +88,18 @@ layout inspection remains pending; native PDF generation succeeds in Docker.
 
 ## Next implementation work
 
+Independent evaluation work: fixed filename-dependent mock transcript cache
+collisions and added allowlisted per-run provenance metadata/source hashes.
+Synthetic cache-isolation and reuse regression passes; no live calls or real
+accuracy measurements. See `docs/changes/eval-reproducibility.md`. Agent 1 Part B
+remains assigned externally; statement/frontend source was not changed here.
+
+Part B external agent reported input truncation. Local original packet is complete;
+two smaller exact-snapshot supplements are ready in Agent1/Statements as
+PART_B_REMAINDER_01.md and PART_B_REMAINDER_02.md. See
+`docs/agents/AGENT1_PART_B_REMAINDER_HANDOFF.md`. Prisma v3.0 docs assessed;
+retain v2.5 default until a bounded real-recording comparison, with no live calls.
+
 Two follow-up tasks completed: amount ranges are rejected before extraction during clarification, and negated statements cannot propose positive entries; original/converted recordings now expire on startup/hourly sweeps under `AUDIO_RETENTION_DAYS`. Details and remaining limitations: `docs/changes/parser-safety.md` and `docs/changes/audio-retention.md`. The external Agent1 upload is an older snapshot; reconcile its advice against current code.
 
 2026-10-27: strict ledger-boundary validation is committed through `7a2e7e5`

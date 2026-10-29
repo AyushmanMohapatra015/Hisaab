@@ -1,5 +1,16 @@
 # Gnani API findings
 
+## Prisma v3.0 assessment — 2026-10-29
+
+Re-read the [official REST page](https://docs.gnani.ai/api/STT/speech-to-text).
+`model=prisma-v3.0` selects v3.0; omission retains v2.5. v3.0 documents keyterms,
+topic and additional language/output options. bias_score applies only to v2.5;
+itn_native_numerals has no effect on v3.0. Existing explicit verbatim mode should
+be retained in any comparison because the numeric parser expects spoken forms.
+No switch implemented. Compare exact amounts/employers, failures, end-to-end
+latency and measured credit usage on the same consented clean/noisy recordings
+before selecting a new default. No live calls or measured model-quality results.
+
 ## Documentation refresh — 2026-10-29
 
 Read the official STT/TTS REST pages linked below again. STT now documents a

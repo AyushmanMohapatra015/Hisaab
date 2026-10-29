@@ -5,7 +5,7 @@ import asyncio
 import hashlib
 import json
 import time
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import httpx
@@ -15,6 +15,12 @@ from app.gnani.credits import CallBudget
 from app.gnani.stt import STT
 from app.gnani.transport import Transport
 from app.nlu.parse import parse
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def file_hash(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def percentile(values, fraction):
@@ -39,6 +45,11 @@ async def run(args):
     cache.mkdir(parents=True, exist_ok=True)
     rows = []
     live_misses = 0
+    source_hashes = {
+        name: file_hash(ROOT / name)
+        for name in ("eval/run_eval.py", "backend/app/gnani/stt.py", "backend/app/audio/convert.py")
+    }
+    label_hashes = {label.name: file_hash(label) for label in labels}
     async with httpx.AsyncClient(
         base_url=cfg.gnani_base_url, headers={"X-API-Key-ID": cfg.gnani_api_key}
     ) as client:
@@ -52,6 +63,11 @@ async def run(args):
                 if not source.is_relative_to(args.corpus.resolve()):
                     raise ValueError("Corpus audio must stay inside its directory")
                 config = dict(
+                    schema=2,
+                    source_hashes=source_hashes,
+                    filename=source.name if cfg.gnani_mock else None,
+                    endpoint_hash=hashlib.sha256(cfg.gnani_base_url.encode()).hexdigest(),
+                    requested_model="default-prisma-v2.5",
                     mock=cfg.gnani_mock,
                     language=cfg.stt_language,
                     format="verbatim",
@@ -101,6 +117,9 @@ async def run(args):
                 rows.append(
                     dict(
                         id=item["id"],
+                        cache_key=key,
+                        audio_sha256=file_hash(source),
+                        evaluation_config=config,
                         variant=variant,
                         intent=result.intent == truth["intent"],
                         amounts=amounts == amounts_truth,
@@ -154,6 +173,20 @@ async def run(args):
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     args.out.with_suffix(".json").write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
+    metadata = dict(
+        schema=1,
+        created_at=datetime.now(UTC).isoformat(),
+        mock=cfg.gnani_mock,
+        requested_model="default-prisma-v2.5",
+        provider_model_verified=False,
+        live_cache_misses=live_misses,
+        labels=label_hashes,
+        source_hashes=source_hashes,
+        variants=args.variants.split(","),
+        local_miss_limit=args.max_calls,
+        note="Recorded model is the documented request default, not a measured provider response.",
+    )
+    args.out.with_suffix(".meta.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     print(f"Wrote {args.out}; {len(rows)} utterance variants; live cache misses {live_misses}.")
 
 
