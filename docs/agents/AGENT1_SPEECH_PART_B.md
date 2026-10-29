@@ -2,7 +2,8 @@
 
 ROADMAP ONLY: send AGENT1_SPEECH_PART_B1.md attachments first. B1 covers
 evaluation reliability and paired comparisons; B2 covers conversation replay.
-Generate B2 source only after B1 review and integration. This is substantial
+B1 is integrated. B2 instructions and current source are now prepared in
+AGENT1_SPEECH_PART_B2.md and Agent1/Speech/B2/. This is substantial
 implementation work using the accepted explicit-model/provenance interfaces.
 
 Implement a paired comparison runner and report for the exact same labelled
