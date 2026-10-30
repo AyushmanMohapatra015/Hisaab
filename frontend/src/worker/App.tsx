@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, api, apiStatementPdf, mockAudio, sessionExpiredEvent } from '../api'
 import { hi } from '../strings.hi'
+import { Keypad, type KeypadField } from './Keypad'
 import './style.css'
 
 type Employer = {id: string; name: string; balance_inr: number; days_total: number; earned: number; received: number}
-type Turn = {state: string; reply_text: string; reply_audio_url?: string; batch_id?: string; utterance_id?: string; retry_allowed: boolean; audio_unavailable?: boolean}
-type Entry = {id: string; kind: string; work_date: string; amount_inr: number; status: string; audio_url?: string}
+type Turn = {state: string; reply_text: string; reply_audio_url?: string; batch_id?: string; utterance_id?: string; retry_allowed: boolean; audio_unavailable?: boolean; keypad?: {field: KeypadField; revision: string}}
+type Entry = {id: string; kind: string; work_date: string; amount_inr: number; status: string; audio_url?: string; keypad_inputs?: {field: KeypadField; value_inr: number}[]}
 type Health = {mock: boolean; confirm_by_voice: boolean}
 const money = (n: number) => new Intl.NumberFormat('hi-IN', {style: 'currency', currency: 'INR', maximumFractionDigits: 0}).format(n)
 type Session = { token: string | null; controller: AbortController }
@@ -38,6 +39,12 @@ export function App() {
   const [health, setHealth] = useState<Health | null>(null)
   const [employers, setEmployers] = useState<Employer[]>([])
   const [turn, setTurn] = useState<Turn | null>(null)
+  const [keypadOpen, setKeypadOpen] = useState(false)
+  const [keypadPending, setKeypadPending] = useState(false)
+  const keypadOperation = useRef<{controller: AbortController; revision: string} | null>(null)
+  const turnRef = useRef<Turn | null>(null)
+  turnRef.current = turn
+  const keypadButton = useRef<HTMLButtonElement>(null)
   const [status, setStatus] = useState<'idle'|'listening'|'uploading'|'speaking'>('idle')
   const [error, setError] = useState('')
   const [code, setCode] = useState('')
@@ -75,6 +82,15 @@ export function App() {
     return mounted.current && context === session.current && !context.controller.signal.aborted
       && context.token === localStorage.getItem('hisaab-token')
   }
+  function clearKeypad() {
+    keypadOperation.current?.controller.abort()
+    keypadOperation.current = null
+    if (mounted.current) { setKeypadOpen(false); setKeypadPending(false) }
+  }
+  useEffect(() => {
+    clearKeypad()
+    setTurn(t => t ? {...t, keypad: undefined} : t)
+  }, [screen])
   function revokeStatementUrl() {
     if (statementUrl.current) {
       URL.revokeObjectURL(statementUrl.current)
@@ -125,6 +141,7 @@ export function App() {
   }
   function resetSession(token: string | null, message = '') {
     renewSession(token)
+    clearKeypad()
     cancelMedia()
     clearStatement()
     setProfileToken(token)
@@ -171,6 +188,7 @@ export function App() {
     return () => {
       mounted.current = false
       session.current.controller.abort()
+      clearKeypad()
       cancelMedia()
       clearStatement()
       window.removeEventListener(sessionExpiredEvent, expired)
@@ -185,6 +203,7 @@ export function App() {
 
   async function receive(result: Turn, context = session.current) {
     if (!current(context)) return
+    clearKeypad()
     if (result.state === 'COMMITTED') clearStatement()
     setTurn(result); setError(''); setStatus('idle'); confirmation.current = result.state === 'AWAITING_CONFIRM'
     if (result.state === 'COMMITTED') navigator.vibrate?.(70)
@@ -202,6 +221,7 @@ export function App() {
   async function send(blob: Blob, filename: string) {
     const context = session.current
     if (!context.token || !current(context)) return
+    clearKeypad()
     setStatus('uploading'); setError('')
     const form = new FormData(); form.append('audio', blob, filename)
     try { await receive(await request<Turn>('/api/utterance', {method: 'POST', body: form}, context), context) }
@@ -215,6 +235,7 @@ export function App() {
     const context = session.current
     if (!context.token || !current(context) || !health || health.mock || purging || status === 'uploading' || requestingMic.current || recorder.current?.state === 'recording') return
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return fail(hi.unsupported)
+    clearKeypad()
     audio.current?.pause(); confirmation.current = false
     requestingMic.current = true
     const version = ++captureVersion.current
@@ -261,6 +282,36 @@ export function App() {
       }, 150)
     } catch { if (current(context) && version === captureVersion.current) { cancelMedia(); fail(hi.micError) } }
   }
+  async function submitKeypad(value: string) {
+    const context = session.current
+    const offer = turnRef.current?.keypad
+    if (!offer || keypadOperation.current || !current(context) || !/^[1-9][0-9]{0,8}$/.test(value)) return
+    const operation = {controller: new AbortController(), revision: offer.revision}
+    keypadOperation.current = operation
+    const abort = () => operation.controller.abort()
+    context.controller.signal.addEventListener('abort', abort, {once: true})
+    const valid = () => current(context) && keypadOperation.current === operation
+      && turnRef.current?.keypad?.revision === offer.revision
+    setKeypadPending(true); setStatus('uploading'); setError('')
+    audio.current?.pause(); confirmation.current = false
+    try {
+      const result = await api<Turn>('/api/clarification/keypad', {method: 'POST',
+        body: JSON.stringify({revision: offer.revision, field: offer.field, value}), signal: operation.controller.signal})
+      if (valid()) await receive(result, context)
+    } catch (error) {
+      if (valid() && !isCancelled(error)) {
+        setKeypadOpen(false)
+        setTurn(t => t ? {...t, keypad: undefined} : t)
+        fail(error instanceof Error && error.message === 'request_409' ? hi.keypadStale : hi.error)
+      }
+    } finally {
+      context.controller.signal.removeEventListener('abort', abort)
+      if (keypadOperation.current === operation) {
+        keypadOperation.current = null
+        if (current(context)) { setKeypadPending(false); setStatus('idle') }
+      }
+    }
+  }
   async function confirm(answer: 'yes'|'no') {
     if (!turn?.batch_id) return
     const context = session.current
@@ -269,6 +320,7 @@ export function App() {
     catch (error) { failed(error) }
   }
   async function openLedger(employer: Employer) {
+    if (keypadOperation.current) return
     const context = session.current
     try {
       const value = await request<Entry[]>(`/api/ledger?employer_id=${employer.id}`, {}, context)
@@ -480,8 +532,8 @@ export function App() {
       : null
 
   return <div className="app">
-    <header><a className="brand" href="/" aria-label={hi.brand}><span className="brand-icon">▤</span>{hi.brand}<small>HISAAB</small></a>
-      {started && <button className="quiet" onClick={() => {clearStatement(); setScreen(screen === 'settings' ? 'home' : 'settings'); setDeleting(false)}}>{screen === 'settings' ? hi.back : hi.settings}</button>}</header>
+    <header><a className="brand" href="/" onClick={e => {if (keypadPending) e.preventDefault()}} aria-label={hi.brand}><span className="brand-icon">▤</span>{hi.brand}<small>HISAAB</small></a>
+      {started && <button className="quiet" disabled={keypadPending} onClick={() => {clearStatement(); setScreen(screen === 'settings' ? 'home' : 'settings'); setDeleting(false)}}>{screen === 'settings' ? hi.back : hi.settings}</button>}</header>
     <main>
       {health?.mock && <div className="mock-note">{hi.mock}</div>}
       {!started ? <section className="welcome"><p className="eyebrow">{hi.private}</p><h1>{hi.tagline}</h1><p>{hi.welcome}</p><p>{hi.intro}</p>
@@ -489,8 +541,8 @@ export function App() {
         <button className="primary" disabled={busy || !health} onClick={()=>void start()}>{hi.start}</button><p className="hint">{hi.micHelp}</p></section> : <>
         {screen === 'home' && <><p className="eyebrow">{hi.private}</p><h1>{hi.home}</h1><section className="total"><div><span>{hi.balance}</span><strong>{money(total)}</strong></div><span className="seal" aria-hidden="true">✓</span><p>{hi.tagline}</p></section>
           <div className="section-heading"><h2>{hi.employerTitle}</h2><span>{employers.length}</span></div><p className="hint">{hi.employerHint}</p>
-          {employers.length ? <div className="employer-list">{employers.map(e=><button className="employer" key={e.id} onClick={()=>void openLedger(e)}><span className="avatar">{e.name[0]}</span><span><strong>{e.name}</strong><small>{e.days_total} {hi.days}</small></span><span className="amount">{money(e.balance_inr)}<small>{hi.balance} ↗</small></span></button>)}</div> : <section className="empty"><span aria-hidden="true">▤</span><h2>{hi.empty}</h2><p>{hi.example}</p></section>}</>}
-        {screen === 'ledger' && <><button className="quiet" onClick={()=>{clearStatement(); setScreen('home')}}>{hi.back}</button><h1>{selected?.name}</h1>
+          {employers.length ? <div className="employer-list">{employers.map(e=><button className="employer" disabled={keypadPending} key={e.id} onClick={()=>void openLedger(e)}><span className="avatar">{e.name[0]}</span><span><strong>{e.name}</strong><small>{e.days_total} {hi.days}</small></span><span className="amount">{money(e.balance_inr)}<small>{hi.balance} ↗</small></span></button>)}</div> : <section className="empty"><span aria-hidden="true">▤</span><h2>{hi.empty}</h2><p>{hi.example}</p></section>}</>}
+        {screen === 'ledger' && <><button className="quiet" disabled={keypadPending} onClick={()=>{clearStatement(); setScreen('home')}}>{hi.back}</button><h1>{selected?.name}</h1>
           {selected && <section className="statement-box" aria-label={hi.statement}>
             <div className="statement-header"><h2>{hi.statement}</h2><small>{selected.name}</small></div>
             <div className="statement-controls">
@@ -512,15 +564,19 @@ export function App() {
           </section>}
           <h2>{hi.ledger}</h2>
           {!entries.length && <p>{hi.noEntries}</p>}{entries.map(e=><article className="entry" key={e.id}><small>{e.work_date} · {e.status === 'VOIDED' ? hi.voided : ''}</small><div><strong>{e.kind === 'WORK' ? hi.work : e.kind === 'PAYMENT' ? hi.payment : e.kind === 'ADVANCE' ? hi.advance : hi.void}</strong><strong>{money(e.amount_inr)}</strong></div>
-            {e.audio_url && <button disabled={busy} onClick={()=>void replay(e.audio_url!)}>{hi.original}</button>}
+            {e.keypad_inputs?.map((input,index) => <small key={index}>{input.field === 'rate' ? hi.keypadRecordedRate : hi.keypadRecordedAmount} {money(input.value_inr)}</small>)}{e.audio_url && <button disabled={busy} onClick={()=>void replay(e.audio_url!)}>{hi.original}</button>}
             {e.kind !== 'VOID' && e.status !== 'VOIDED' && <button disabled={busy} onClick={()=>void runTurn(`/api/entries/${e.id}/void`)}>{hi.undo}</button>}</article>)}</>}
         {screen === 'settings' && <><h1>{hi.settings}</h1><p>{hi.privacy}</p><div className="settings-list"><button onClick={()=>void exportData()}>{hi.export}</button>
           <button onClick={()=>void checkIntegrity()}>{hi.integrity}</button><p role="status">{integrity}</p>
           <button className="danger" onClick={()=>setDeleting(true)}>{hi.delete}</button>{deleting && <div role="alertdialog" aria-label={hi.delete}><p>{hi.deleteConfirm}</p><button className="danger" disabled={purging} onClick={()=>void removeProfile()}>{hi.deleteYes}</button><button disabled={purging} onClick={()=>setDeleting(false)}>{hi.cancel}</button></div>}</div></>}
-        {health?.mock && screen === 'home' && <section className="mock-tools"><p>{hi.mockDetail}</p>{[['sample.wav',hi.mockAdd],['balance.wav',hi.mockBalance],['undo.wav',hi.mockUndo]].map(([file,label])=><button disabled={busy} key={file} onClick={()=>void send(mockAudio(),file)}>{label}</button>)}</section>}
+        {health?.mock && screen === 'home' && <section className="mock-tools"><p>{hi.mockDetail}</p>{[['sample.wav',hi.mockAdd],['balance.wav',hi.mockBalance],['undo.wav',hi.mockUndo],['keypad-rate.wav',hi.mockKeypad]].map(([file,label])=><button disabled={busy} key={file} onClick={()=>void send(mockAudio(),file)}>{label}</button>)}</section>}
         {turn && <section className="reply" aria-live="polite"><p>{turn.reply_text}</p>{turn.audio_unavailable && <small>{hi.audioMissing}</small>}
           {turn.reply_audio_url && <button className="quiet" disabled={busy} onClick={()=>void replay(turn.reply_audio_url!)}>{hi.replay}</button>}
           {turn.state === 'AWAITING_CONFIRM' && <div className="confirm"><button className="yes" disabled={busy} onClick={()=>void confirm('yes')}>{hi.yes}</button><button className="no" disabled={busy} onClick={()=>void confirm('no')}>{hi.no}</button></div>}
+          {turn.state === 'NEEDS_CLARIFICATION' && turn.keypad && ['rate','amount'].includes(turn.keypad.field) && (keypadOpen
+            ? <Keypad key={`${profileToken}:${turn.keypad.revision}`} field={turn.keypad.field} pending={keypadPending}
+                onSubmit={value => void submitKeypad(value)} onCancel={() => {setKeypadOpen(false); requestAnimationFrame(() => keypadButton.current?.focus())}}/>
+            : <button ref={keypadButton} disabled={busy} onClick={() => setKeypadOpen(true)}>{hi.keypadOpen}</button>)}
           {turn.retry_allowed && <button disabled={busy} onClick={()=>void runTurn(`/api/utterance/${turn.utterance_id}/retry`)}>{hi.retry}</button>}</section>}
       </>}
       {error && <p className="error" role="alert">{error}</p>}

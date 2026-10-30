@@ -13,6 +13,10 @@ from .employers import (
 from .normalize import normalize
 from .numbers_hi import NUMBER_TOKENS, parse_number
 
+MAX_KEYPAD_RUPEES = 999_999_999
+_KEYPAD_DIGITS_RE = re.compile(r"^[1-9][0-9]{0,8}$")
+_SUPPORTED_ADD_KINDS = frozenset({"WORK", "PAYMENT", "ADVANCE"})
+
 
 class ParseResult(BaseModel):
     intent: str = "UNKNOWN"
@@ -182,6 +186,67 @@ def missing_fields(ops):
     if any(op["kind"] == "WORK" and op.get("rate_inr") is None for op in ops):
         missing.append("rate")
     return missing
+
+
+def validate_keypad_rupees(value: object) -> int:
+    """Validate a strict ASCII positive integer rupee string in 1..999_999_999."""
+    if type(value) is not str or not value.isascii() or not _KEYPAD_DIGITS_RE.fullmatch(value):
+        raise ValueError("invalid_keypad_value")
+    amount = int(value)
+    if not 1 <= amount <= MAX_KEYPAD_RUPEES:
+        raise ValueError("invalid_keypad_value")
+    return amount
+
+
+def keypad_eligible_field(result: ParseResult) -> str | None:
+    """Return the eligible first missing numeric field in an unflagged addition."""
+    if not isinstance(result, ParseResult):
+        return None
+    if result.intent != "ADD_ENTRIES" or result.flags or not result.ops:
+        return None
+    for op in result.ops:
+        if type(op) is not dict or type(op.get("kind")) is not str or op["kind"] not in _SUPPORTED_ADD_KINDS:
+            return None
+    actual_missing = missing_fields(result.ops)
+    if not actual_missing or list(result.missing) != actual_missing:
+        return None
+    first_field = actual_missing[0]
+    return first_field if first_field in {"rate", "amount"} else None
+
+
+def fill_keypad_field(result: ParseResult, field: str, value: object) -> ParseResult:
+    """Fill only the first missing rate or amount field from a validated keypad digit string."""
+    rupees = validate_keypad_rupees(value)
+    if type(field) is not str or field not in {"rate", "amount"}:
+        raise ValueError("unsupported_keypad_field")
+    if not isinstance(result, ParseResult):
+        raise ValueError("invalid_parse_result")
+    if result.intent != "ADD_ENTRIES" or result.flags or not result.ops:
+        raise ValueError("invalid_clarification_state")
+    for op in result.ops:
+        if type(op) is not dict or type(op.get("kind")) is not str or op["kind"] not in _SUPPORTED_ADD_KINDS:
+            raise ValueError("unsupported_operation_kind")
+    actual_missing = missing_fields(result.ops)
+    if not actual_missing or list(result.missing) != actual_missing:
+        raise ValueError("invalid_clarification_state")
+    if actual_missing[0] != field:
+        raise ValueError("clarification_field_mismatch")
+
+    updated = result.model_copy(deep=True)
+    filled_any = False
+    for op in updated.ops:
+        if field == "rate" and op["kind"] == "WORK":
+            if op.get("rate_inr") is None:
+                op["rate_inr"] = rupees
+                filled_any = True
+        elif field == "amount" and op["kind"] in {"PAYMENT", "ADVANCE"}:
+            if op.get("amount_inr") is None:
+                op["amount_inr"] = rupees
+                filled_any = True
+    if not filled_any:
+        raise ValueError("clarification_field_mismatch")
+    updated.missing = missing_fields(updated.ops)
+    return updated
 
 
 def query_employer_name(answer: str, employers) -> str:

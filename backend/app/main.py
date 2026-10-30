@@ -10,8 +10,10 @@ from pathlib import Path
 
 import httpx
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, insert, select, update
@@ -20,7 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.locks import ProfileLocks
 from app.api.media import MediaSigner
-from app.api.schemas import ConfirmInput, ProfileInput
+from app.api.schemas import ConfirmInput, KeypadClarificationInput, ProfileInput
 from app.audio.convert import AudioError, convert_to_wav
 from app.audio.retention import cleanup_audio
 from app.audio.tts_retention import cleanup_tts_cache
@@ -31,12 +33,17 @@ from app.gnani.stt import STT
 from app.gnani.transport import Transport
 from app.gnani.tts import TTS
 from app.ledger.models import audit, utterances, workers
-from app.ledger.provenance import source
+from app.ledger.provenance import (
+    clarification_source,
+    keypad_ids,
+    pending_keypad_inputs,
+    source,
+)
 from app.ledger.service import Ledger, now, uid
 from app.nlu import templates_hi as phrases
 from app.nlu.grounding import source_time
 from app.nlu.normalize import normalize
-from app.nlu.parse import ParseResult, fill_field, parse
+from app.nlu.parse import ParseResult, fill_field, keypad_eligible_field, parse
 from app.pdf.statement import (
     MAX_STATEMENT_PDF_BYTES,
     StatementForbiddenResourceError,
@@ -110,6 +117,15 @@ def create_app(settings: Settings | None = None):
         allow_headers=["Authorization", "Content-Type"],
     )
     bearer = HTTPBearer(auto_error=False)
+
+    @app.exception_handler(RequestValidationError)
+    async def sanitized_validation_exception_handler(request: Request, exc: RequestValidationError):
+        if request.url.path == "/api/clarification/keypad":
+            return JSONResponse(
+                status_code=422,
+                content={"detail": "invalid_keypad_input"},
+            )
+        return await request_validation_exception_handler(request, exc)
 
     def worker(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
         identity = app.state.ledger.authenticate(credentials.credentials) if credentials else None
@@ -215,6 +231,7 @@ def create_app(settings: Settings | None = None):
             return await reply(identity, "NEEDS_CLARIFICATION", phrases.AGAIN, utterance_id=utterance_id)
         result = parse(transcript, employers=known_employers, today=anchor)
         sources = [source(utterance_id, sha)]
+        keypad_items = []
         if state in {"AWAITING_CONFIRM", "AWAITING_UNDO_CONFIRM"}:
             if text == "गलत":
                 result = ParseResult(intent="CONFIRM_NO")
@@ -265,26 +282,57 @@ def create_app(settings: Settings | None = None):
                             return await reply(
                                 identity, "NEEDS_CLARIFICATION", phrases.AGAIN, utterance_id=utterance_id
                             )
-                        sources = [*pending["sources"], source(utterance_id, sha, "CLARIFICATION")]
+                        prior_sources = pending["sources"]
+                        prior_keypad = pending_keypad_inputs(
+                            prior_sources[0]["utterance_id"], pending.get("keypad_inputs")
+                        )
+                        step_idx = ledger._clarification_step_count(prior_sources, prior_keypad)
+                        if prior_keypad or any("step_index" in item for item in prior_sources[1:]):
+                            sources = [
+                                *prior_sources,
+                                clarification_source(utterance_id, sha, step_idx),
+                            ]
+                        else:
+                            sources = [*prior_sources, source(utterance_id, sha, "CLARIFICATION")]
+                        keypad_items = prior_keypad
                 except ValueError:
                     status = "REJECTED" if pending["result"]["intent"] == "ADD_ENTRIES" else "PARSED"
                     mark(utterance_id, parse_json=result.model_dump_json(), status=status)
                     attempts = pending.get("attempts", 0) + 1
-                    ledger.set_state(
-                        identity,
-                        "IDLE" if attempts >= 2 else state,
-                        {} if attempts >= 2 else {**pending, "attempts": attempts},
-                    )
+                    keypad_meta = None
+                    if attempts >= 2:
+                        ledger.set_state(identity, "IDLE", {})
+                    elif pending["result"]["intent"] == "ADD_ENTRIES" and pending.get("sources"):
+                        try:
+                            pending_parsed = ParseResult.model_validate(pending["result"])
+                            keypad_meta = ledger.set_clarification_state(
+                                identity,
+                                result=pending_parsed,
+                                field=pending["field"],
+                                sources=pending["sources"],
+                                keypad_items=pending.get("keypad_inputs"),
+                                attempts=attempts,
+                            )
+                        except ValueError:
+                            ledger.set_state(identity, "IDLE", {})
+                            return await reply(
+                                identity, "NEEDS_CLARIFICATION", phrases.AGAIN, utterance_id=utterance_id
+                            )
+                    else:
+                        ledger.set_state(identity, state, {**pending, "attempts": attempts})
                     prompt = (
                         phrases.ASK_BALANCE_EMPLOYER
                         if pending["result"]["intent"] == "QUERY_BALANCE"
                         else phrases.ASK[pending["field"]]
                     )
+                    extra = dict(utterance_id=utterance_id)
+                    if keypad_meta is not None:
+                        extra["keypad"] = keypad_meta
                     return await reply(
                         identity,
                         "NEEDS_CLARIFICATION",
                         phrases.AGAIN if attempts >= 2 else prompt,
-                        utterance_id=utterance_id,
+                        **extra,
                     )
         mark(utterance_id, parse_json=result.model_dump_json(), status="PARSED")
         if result.flags and not (
@@ -346,32 +394,57 @@ def create_app(settings: Settings | None = None):
             return await reply(identity, "NEEDS_CLARIFICATION", phrases.AGAIN, utterance_id=utterance_id)
         if result.missing:
             field = result.missing[0]
-            ledger.set_state(
+            keypad_meta = ledger.set_clarification_state(
                 identity,
-                "AWAITING_CLARIFICATION",
-                dict(result=result.model_dump(), field=field, sources=sources),
+                result=result,
+                field=field,
+                sources=sources,
+                keypad_items=keypad_items,
+                attempts=0,
             )
-            return await reply(identity, "NEEDS_CLARIFICATION", phrases.ASK[field], utterance_id=utterance_id)
+            extra = dict(utterance_id=utterance_id)
+            if keypad_meta is not None and keypad_eligible_field(result) == field:
+                extra["keypad"] = keypad_meta
+            return await reply(identity, "NEEDS_CLARIFICATION", phrases.ASK[field], **extra)
         # Reject fractional days other than halves and invalid zero values before read-back.
         if any(
             op["kind"] == "WORK" and (op["days"] <= 0 or op["days"] * 2 % 1 or op["rate_inr"] <= 0)
             for op in result.ops
         ):
+            if state == "AWAITING_CLARIFICATION":
+                ledger.set_state(identity, "IDLE", {})
             return await reply(identity, "NEEDS_CLARIFICATION", phrases.AGAIN, utterance_id=utterance_id)
         warning = phrases.REPLACED if state in {"AWAITING_CONFIRM", "AWAITING_UNDO_CONFIRM"} else ""
         try:
             primary = sources[0]
             batch = ledger.prepare(
-                identity, result.ops, primary["audio_sha256"], primary["utterance_id"], sources=sources
+                identity,
+                result.ops,
+                primary["audio_sha256"],
+                primary["utterance_id"],
+                sources=sources,
+                keypad_items=keypad_items,
             )
         except ValueError:
             ledger.set_state(identity, "IDLE", {})
             with ledger.transaction() as conn:
                 ledger._mark_sources(conn, identity, [item["utterance_id"] for item in sources], "REJECTED")
+                ledger._mark_keypad_inputs(
+                    conn,
+                    identity,
+                    [item["keypad_id"] for item in keypad_items],
+                    "REJECTED",
+                )
             return await reply(identity, "NEEDS_CLARIFICATION", phrases.AGAIN, utterance_id=utterance_id)
         with ledger.transaction() as conn:
             ledger._mark_sources(
                 conn, identity, [item["utterance_id"] for item in sources], "AWAITING_CONFIRM"
+            )
+            ledger._mark_keypad_inputs(
+                conn,
+                identity,
+                keypad_ids(dict(keypad_inputs=keypad_items)),
+                "AWAITING_CONFIRM",
             )
         _, pending = ledger.state(identity)
         return await proposal_reply(
@@ -571,6 +644,37 @@ def create_app(settings: Settings | None = None):
             except ValueError as exc:
                 raise HTTPException(409, str(exc)) from exc
 
+    @app.post("/api/clarification/keypad")
+    async def clarification_keypad(body: KeypadClarificationInput, identity=Depends(worker)):
+        async with lock(identity):
+            try:
+                outcome = app.state.ledger.submit_keypad_clarification(
+                    identity,
+                    revision=body.revision,
+                    field=body.field,
+                    value=body.value,
+                )
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            if outcome["status"] == "NEEDS_CLARIFICATION":
+                next_field = outcome["field"]
+                extra = dict(utterance_id=outcome["utterance_id"])
+                if outcome.get("keypad") is not None:
+                    extra["keypad"] = outcome["keypad"]
+                return await reply(
+                    identity,
+                    "NEEDS_CLARIFICATION",
+                    phrases.ASK[next_field],
+                    **extra,
+                )
+            return await proposal_reply(
+                identity,
+                outcome["pending"],
+                utterance_id=outcome["primary_utterance_id"],
+                primary_utterance_id=outcome["primary_utterance_id"],
+                source_utterance_ids=outcome["source_utterance_ids"],
+            )
+
     @app.get("/api/employers")
     def employer_list(identity=Depends(worker)):
         return app.state.ledger.employers(identity)
@@ -689,6 +793,7 @@ def create_app(settings: Settings | None = None):
             employers=app.state.ledger.employers(identity),
             entries=app.state.ledger.entries(identity),
             utterances=app.state.ledger.export_utterances(identity),
+            keypad_inputs=app.state.ledger.export_keypad_inputs(identity),
         )
 
     @app.delete("/api/me", status_code=204)

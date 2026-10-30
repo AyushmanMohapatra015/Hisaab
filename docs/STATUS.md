@@ -1,4 +1,12 @@
-# Hisaab status — 2026-10-29
+# Hisaab status — 2026-10-30
+
+2026-10-30: Numeric keypad fallback is complete, including backend Part A and
+worker UI. Typed values retain separate audited provenance and still require all
+applicable warnings plus final confirmation. Full backend: **657 passed, 5 skipped**;
+**40 desktop/phone browser checks passed**, production build, Ruff and whitespace
+checks passed. Phone screenshot inspected; physical Android/Hindi review remains.
+See docs/changes/keypad-fallback.md. No further keypad agent response is needed.
+No live provider calls, spending or deployment occurred.
 
 2026-10-29: received the Part 2 correction response. It contains two implementation
 versions. Integrated the later policy and stage adapters with coordinator fixes,
@@ -191,3 +199,9 @@ capabilities. See docs/changes/speech-review-and-handoff.md.
 2026-10-29: B2 continuation reviewed and rejected before integration: exact splice fails syntax; tail references incompatible dataclasses/undefined symbols and fixtures use a different schema. See docs/changes/speech-part-b2-review.md. Repair instructions in Agent1/Speech/B2/REPAIR_B2.md request one consistent complete new module, then matching fixtures/tests in later replies. No B2 code integrated or live calls made.
 
 2026-10-29: B2 completed directly by coordinator; external broken continuation not applied. Fifteen real-API offline conversation scenarios pass; nine harness checks pass. Full backend suite 586 passed, 5 skipped; Ruff/whitespace pass. See docs/changes/speech-part-b2.md and eval/conversations/README.md. Earlier B2 repair request superseded; no further external B2 response needed. No live speech calls, physical-device verification or deployment.
+
+2026-10-30: User moved keypad work to external web Agent 1. Fresh backend-first assignment docs/agents/AGENT1_KEYPAD_PART_A.md; builder scripts/prepare_agent1_keypad.py produces current complete-source uploads under Agent1/Keypad/PartA. No previous keypad code integrated. Frontend Part B source waits for accepted backend contracts. B2 remains complete; no speech repair needed.
+
+2026-10-30: Reviewed Responses_Agent1/KEYPAD_PART_A_RESPONSE.txt (28,259 bytes). Clean complete-response checkpoint: six proposed schema/model/migration/provenance/parser/grounding diffs; service/API integration and tests remain undelivered. No keypad code applied. Continue same assignment with locked revision/field/value request and keypad offer contracts. Mixed-step replay must validate each step type before calling .get; malformed containers should raise controlled validation errors. Save continuation as Responses_Agent1/KEYPAD_PART_A_CONTINUATION_01.txt.
+
+2026-10-30: Received KEYPAD_PART_A_CONTINUATION_01_incomplete.txt (91,304 bytes; 2,099 lines): corrected grounding diff, service/API diffs and partial tests delivered. Truncated inside test_failed_prepare_during_keypad_submit_rolls_back_keypad_row_and_keeps_revision_usable, at `with ledger.engine.connect() as conn`. No keypad application code applied. Exact replacement-test tail request saved as docs/agents/AGENT1_KEYPAD_CONTINUE_02.md (copy Agent1/Keypad/PartA/CONTINUE_02.md). Save next response as Responses_Agent1/KEYPAD_PART_A_CONTINUATION_02.txt.

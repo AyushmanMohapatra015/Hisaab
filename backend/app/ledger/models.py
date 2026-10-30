@@ -73,6 +73,32 @@ entry_sources = Table(
     Column("audio_sha256", String, nullable=False),
     UniqueConstraint("entry_id", "position"),
 )
+keypad_inputs = Table(
+    "keypad_inputs",
+    metadata,
+    Column("id", String, primary_key=True),
+    Column("worker_id", ForeignKey("workers.id"), nullable=False),
+    Column("utterance_id", ForeignKey("utterances.id"), nullable=False),
+    Column("revision", String, nullable=False, unique=True),
+    Column("step_index", Integer, nullable=False),
+    Column("field", String, nullable=False),
+    Column("value_inr", Integer, nullable=False),
+    Column("record_sha256", String, nullable=False),
+    Column("status", String, nullable=False),
+    Column("created_at", String, nullable=False),
+)
+entry_keypad_inputs = Table(
+    "entry_keypad_inputs",
+    metadata,
+    Column("entry_id", ForeignKey("entries.id"), primary_key=True),
+    Column("keypad_input_id", ForeignKey("keypad_inputs.id"), primary_key=True),
+    Column("worker_id", ForeignKey("workers.id"), nullable=False),
+    Column("position", Integer, nullable=False),
+    Column("field", String, nullable=False),
+    Column("value_inr", Integer, nullable=False),
+    Column("record_sha256", String, nullable=False),
+    UniqueConstraint("entry_id", "position"),
+)
 audit = Table(
     "audit_log",
     metadata,

@@ -3,7 +3,24 @@
     "verbatim": "आज शर्मा जी के यहाँ काम किया, पाँच सौ दिहाड़ी, दो सौ मिले",
     "transcribe": "आज शर्मा जी के यहाँ काम किया, 500 दिहाड़ी, 200 मिले"
   },
-  "yes.wav": {"verbatim": "हाँ", "transcribe": "हाँ"},
-  "balance.wav": {"verbatim": "शर्मा जी का कितना बाकी है", "transcribe": "शर्मा जी का कितना बाकी है"},
-  "undo.wav": {"verbatim": "आखिरी वाला हटाओ", "transcribe": "आखिरी वाला हटाओ"}
+  "yes.wav": {
+    "verbatim": "हाँ",
+    "transcribe": "हाँ"
+  },
+  "balance.wav": {
+    "verbatim": "शर्मा जी का कितना बाकी है",
+    "transcribe": "शर्मा जी का कितना बाकी है"
+  },
+  "undo.wav": {
+    "verbatim": "आखिरी वाला हटाओ",
+    "transcribe": "आखिरी वाला हटाओ"
+  },
+  "keypad-rate.wav": {
+    "verbatim": "आज शर्मा जी के यहाँ काम किया",
+    "transcribe": "आज शर्मा जी के यहाँ काम किया"
+  },
+  "keypad-amount.wav": {
+    "verbatim": "आज शर्मा जी से पैसे मिले",
+    "transcribe": "आज शर्मा जी से पैसे मिले"
+  }
 }

@@ -10,9 +10,9 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import create_engine, delete, event, insert, literal_column, select, update
 
 from app.nlu.employers import resolve_employer
-from app.nlu.grounding import source_time, validate_grounded_operations
+from app.nlu.grounding import replay_grounded_parse, source_time, validate_grounded_operations
 from app.nlu.normalize import normalize
-from app.nlu.parse import fill_field, parse
+from app.nlu.parse import ParseResult, fill_keypad_field, keypad_eligible_field, parse, validate_keypad_rupees
 from app.pdf.statement import (
     StatementData,
     StatementLimitError,
@@ -25,8 +25,30 @@ from app.pdf.statement import (
 from .gates import GateEvaluation, GatePolicy, evaluate_gates
 from .hashchain import entry_hash
 from .migrations import migrate_schema
-from .models import audit, conversation, employers, entries, entry_sources, metadata, utterances, workers
-from .provenance import STAGE_CONFIRMATION_ORDER, numeric_sources, pending_sources, source, source_ids
+from .models import (
+    audit,
+    conversation,
+    employers,
+    entries,
+    entry_keypad_inputs,
+    entry_sources,
+    keypad_inputs,
+    metadata,
+    utterances,
+    workers,
+)
+from .provenance import (
+    STAGE_CONFIRMATION_ORDER,
+    entry_source_item,
+    keypad_ids,
+    keypad_record_digest,
+    keypad_source,
+    numeric_sources,
+    pending_keypad_inputs,
+    pending_sources,
+    source,
+    source_ids,
+)
 from .validation import validate_operations
 
 VALID_ADD_STAGES = ("IDENTITY", "PLAUSIBILITY", "DUPLICATE", "FINAL")
@@ -106,6 +128,9 @@ class Ledger:
             old_ids = self._financial_source_ids(previous["state"], old_payload)
             if not set(old_ids) <= set(source_ids(payload)):
                 self._mark_sources(conn, worker, old_ids, "REJECTED")
+            old_keypad_ids = self._financial_keypad_ids(previous["state"], old_payload)
+            if not set(old_keypad_ids) <= set(keypad_ids(payload)):
+                self._mark_keypad_inputs(conn, worker, old_keypad_ids, "REJECTED")
         conn.execute(delete(conversation).where(conversation.c.worker_id == worker))
         conn.execute(
             insert(conversation).values(
@@ -139,6 +164,12 @@ class Ledger:
                     self._mark_sources(
                         conn, worker, self._financial_source_ids(latest["state"], payload), "REJECTED"
                     )
+                    self._mark_keypad_inputs(
+                        conn,
+                        worker,
+                        self._financial_keypad_ids(latest["state"], payload),
+                        "REJECTED",
+                    )
                     conn.execute(delete(conversation).where(conversation.c.worker_id == worker))
         return "IDLE", {}
 
@@ -150,12 +181,352 @@ class Ledger:
         )
         return source_ids(payload) if financial else []
 
+    def _financial_keypad_ids(self, state, payload):
+        financial = state in {"AWAITING_CONFIRM", "AWAITING_UNDO_CONFIRM"} or (
+            state == "AWAITING_CLARIFICATION"
+            and isinstance(payload, dict)
+            and payload.get("result", {}).get("intent") == "ADD_ENTRIES"
+        )
+        return keypad_ids(payload) if financial else []
+
     def _mark_sources(self, conn, worker, ids, status):
         if ids:
             query = update(utterances).where(utterances.c.worker_id == worker, utterances.c.id.in_(ids))
             if status != "COMMITTED":
                 query = query.where(utterances.c.status != "COMMITTED")
             conn.execute(query.values(status=status))
+
+    def _mark_keypad_inputs(self, conn, worker, ids, status):
+        if ids:
+            query = update(keypad_inputs).where(
+                keypad_inputs.c.worker_id == worker,
+                keypad_inputs.c.id.in_(ids),
+            )
+            if status != "COMMITTED":
+                query = query.where(keypad_inputs.c.status != "COMMITTED")
+            conn.execute(query.values(status=status))
+
+    @staticmethod
+    def _clarification_step_count(sources, keypad_items) -> int:
+        speech_steps = sum(
+            1 for item in (sources or []) if type(item) is dict and item.get("role") == "CLARIFICATION"
+        )
+        typed_steps = len(keypad_items or []) if type(keypad_items) is list else 0
+        return speech_steps + typed_steps
+
+    def _issue_keypad_revision(
+        self,
+        conn,
+        worker: str,
+        *,
+        utterance_id: str,
+        audio_sha256: str,
+        field: str,
+        step_index: int,
+    ) -> str:
+        self._validate_source(conn, worker, utterance_id, audio_sha256)
+        if utterance_id is None or field not in {"rate", "amount"}:
+            raise ValueError("invalid_keypad_issuance")
+        if type(step_index) is not int or step_index < 0:
+            raise ValueError("invalid_clarification_step")
+        revision = uid()
+        detail = dict(
+            worker_id=worker,
+            utterance_id=utterance_id,
+            audio_sha256=audio_sha256,
+            revision=revision,
+            field=field,
+            step_index=step_index,
+        )
+        conn.execute(
+            insert(audit).values(
+                worker_id=worker,
+                event="KEYPAD_REVISION_ISSUED",
+                detail_json=json.dumps(detail, ensure_ascii=False),
+                created_at=now().isoformat(),
+            )
+        )
+        return revision
+
+    def set_clarification_state(
+        self,
+        worker: str,
+        *,
+        result: ParseResult,
+        field: str,
+        sources: list[dict],
+        keypad_items: list[dict] | None = None,
+        attempts: int = 0,
+    ) -> dict | None:
+        with self.transaction() as conn:
+            return self._set_clarification_state_in_tx(
+                conn,
+                worker,
+                result=result,
+                field=field,
+                sources=sources,
+                keypad_items=keypad_items,
+                attempts=attempts,
+            )
+
+    def _set_clarification_state_in_tx(
+        self,
+        conn,
+        worker: str,
+        *,
+        result: ParseResult,
+        field: str,
+        sources: list[dict],
+        keypad_items: list[dict] | None = None,
+        attempts: int = 0,
+    ) -> dict | None:
+        if not sources:
+            raise ValueError("missing_speech_sources")
+        primary = sources[0]
+        validated_sources = pending_sources(primary["utterance_id"], primary["audio_sha256"], sources)
+        validated_keypad = pending_keypad_inputs(primary["utterance_id"], keypad_items)
+        if not validated_keypad:
+            # Preserve legacy voice-only order before allowing a first typed step.
+            index = 0
+            for item in validated_sources:
+                if item["role"] == "CLARIFICATION":
+                    if "step_index" not in item:
+                        item["step_index"] = index
+                    index += 1
+
+        eligible = keypad_eligible_field(result)
+        keypad_meta = None
+        payload = dict(
+            result=result.model_dump(),
+            field=field,
+            sources=validated_sources,
+            keypad_inputs=validated_keypad,
+            attempts=attempts,
+        )
+        if eligible is not None and eligible == field:
+            step_idx = self._clarification_step_count(validated_sources, validated_keypad)
+            revision = self._issue_keypad_revision(
+                conn,
+                worker,
+                utterance_id=primary["utterance_id"],
+                audio_sha256=primary["audio_sha256"],
+                field=field,
+                step_index=step_idx,
+            )
+            payload["clarification_revision"] = revision
+            payload["clarification_step"] = step_idx
+            keypad_meta = dict(field=field, revision=revision)
+        self._state(conn, worker, "AWAITING_CLARIFICATION", payload)
+        return keypad_meta
+
+    def submit_keypad_clarification(
+        self,
+        worker: str,
+        *,
+        revision: str,
+        field: str,
+        value: str,
+    ) -> dict:
+        rupees = validate_keypad_rupees(value)
+        if (
+            type(revision) is not str
+            or not revision
+            or type(field) is not str
+            or field not in {"rate", "amount"}
+        ):
+            raise ValueError("invalid_keypad_input")
+        with self.transaction() as conn:
+            current_time = now().astimezone(ZoneInfo("Asia/Kolkata"))
+            row = (
+                conn.execute(select(conversation).where(conversation.c.worker_id == worker))
+                .mappings()
+                .first()
+            )
+            if not row:
+                raise ValueError("no_pending_clarification")
+            if datetime.fromisoformat(row["expires_at"]) <= current_time:
+                expired_payload = json.loads(row["payload_json"])
+                self._mark_sources(
+                    conn,
+                    worker,
+                    self._financial_source_ids(row["state"], expired_payload),
+                    "REJECTED",
+                )
+                self._mark_keypad_inputs(
+                    conn,
+                    worker,
+                    self._financial_keypad_ids(row["state"], expired_payload),
+                    "REJECTED",
+                )
+                conn.execute(delete(conversation).where(conversation.c.worker_id == worker))
+                conn.commit()
+                raise ValueError("clarification_expired_or_replaced")
+            if row["state"] != "AWAITING_CLARIFICATION":
+                raise ValueError("no_pending_clarification")
+            payload = json.loads(row["payload_json"])
+            if type(payload) is not dict:
+                raise ValueError("invalid_pending_clarification")
+            parsed_dict = payload.get("result")
+            if type(parsed_dict) is not dict or parsed_dict.get("intent") != "ADD_ENTRIES":
+                raise ValueError("no_pending_clarification")
+            result = ParseResult.model_validate(parsed_dict)
+            eligible = keypad_eligible_field(result)
+            pending_field = payload.get("field")
+            if eligible is None or pending_field != eligible:
+                raise ValueError("clarification_not_keypad_eligible")
+            if field != pending_field:
+                raise ValueError("clarification_field_mismatch")
+            if payload.get("clarification_revision") != revision:
+                raise ValueError("clarification_expired_or_replaced")
+
+            raw_sources = payload.get("sources")
+            if type(raw_sources) is not list or not raw_sources:
+                raise ValueError("missing_speech_sources")
+            primary = raw_sources[0]
+            if type(primary) is not dict:
+                raise ValueError("missing_speech_sources")
+            utterance_id = primary.get("utterance_id")
+            audio_sha256 = primary.get("audio_sha256", "")
+            sources = pending_sources(utterance_id, audio_sha256, raw_sources)
+            prior_keypad = pending_keypad_inputs(utterance_id, payload.get("keypad_inputs"))
+            step_index = self._clarification_step_count(sources, prior_keypad)
+            if payload.get("clarification_step") != step_index:
+                raise ValueError("invalid_clarification_step")
+
+            # Verify authoritative issuance audit row and that revision was never consumed
+            existing_keypad = conn.scalar(
+                select(keypad_inputs.c.id).where(keypad_inputs.c.revision == revision)
+            )
+            if existing_keypad is not None:
+                raise ValueError("clarification_expired_or_replaced")
+            issued_ok = False
+            for audit_row in conn.execute(
+                select(audit.c.detail_json).where(
+                    audit.c.worker_id == worker,
+                    audit.c.event == "KEYPAD_REVISION_ISSUED",
+                )
+            ):
+                try:
+                    detail = json.loads(audit_row.detail_json)
+                except (TypeError, ValueError):
+                    continue
+                if type(detail) is dict and detail == dict(
+                    worker_id=worker,
+                    utterance_id=utterance_id,
+                    audio_sha256=audio_sha256,
+                    revision=revision,
+                    field=field,
+                    step_index=step_index,
+                ):
+                    issued_ok = True
+                    break
+            if not issued_ok:
+                raise ValueError("clarification_expired_or_replaced")
+
+            updated_result = fill_keypad_field(result, field, value)
+            keypad_id = uid()
+            digest = keypad_record_digest(
+                worker_id=worker,
+                utterance_id=utterance_id,
+                revision=revision,
+                step_index=step_index,
+                field=field,
+                value_inr=rupees,
+            )
+            initial_status = "AWAITING_CLARIFICATION" if updated_result.missing else "AWAITING_CONFIRM"
+            conn.execute(
+                insert(keypad_inputs).values(
+                    id=keypad_id,
+                    worker_id=worker,
+                    utterance_id=utterance_id,
+                    revision=revision,
+                    step_index=step_index,
+                    field=field,
+                    value_inr=rupees,
+                    record_sha256=digest,
+                    status=initial_status,
+                    created_at=current_time.isoformat(),
+                )
+            )
+            accepted_detail = dict(
+                worker_id=worker,
+                keypad_id=keypad_id,
+                utterance_id=utterance_id,
+                revision=revision,
+                step_index=step_index,
+                field=field,
+                value_inr=rupees,
+                record_sha256=digest,
+            )
+            conn.execute(
+                insert(audit).values(
+                    worker_id=worker,
+                    event="KEYPAD_INPUT_ACCEPTED",
+                    detail_json=json.dumps(accepted_detail, ensure_ascii=False),
+                    created_at=current_time.isoformat(),
+                )
+            )
+            new_keypad_list = [
+                *prior_keypad,
+                keypad_source(
+                    keypad_id,
+                    utterance_id=utterance_id,
+                    revision=revision,
+                    step_index=step_index,
+                    field=field,
+                    value_inr=rupees,
+                    record_sha256=digest,
+                ),
+            ]
+            attempts = payload.get("attempts", 0)
+            if updated_result.missing:
+                next_field = updated_result.missing[0]
+                keypad_meta = self._set_clarification_state_in_tx(
+                    conn,
+                    worker,
+                    result=updated_result,
+                    field=next_field,
+                    sources=sources,
+                    keypad_items=new_keypad_list,
+                    attempts=attempts,
+                )
+                return dict(
+                    status="NEEDS_CLARIFICATION",
+                    field=next_field,
+                    keypad=keypad_meta,
+                    utterance_id=utterance_id,
+                )
+
+            if any(
+                op["kind"] == "WORK" and (op["days"] <= 0 or op["days"] * 2 % 1 or op["rate_inr"] <= 0)
+                for op in updated_result.ops
+            ):
+                raise ValueError("invalid_days")
+
+            batch, pending_payload = self._prepare_in_tx(
+                conn,
+                worker,
+                updated_result.ops,
+                audio_sha256,
+                utterance_id,
+                sources=sources,
+                keypad_items=new_keypad_list,
+                current_time=current_time,
+            )
+            self._mark_sources(conn, worker, [item["utterance_id"] for item in sources], "AWAITING_CONFIRM")
+            self._mark_keypad_inputs(
+                conn,
+                worker,
+                [item["keypad_id"] for item in new_keypad_list],
+                "AWAITING_CONFIRM",
+            )
+            return dict(
+                status="AWAITING_CONFIRM",
+                batch_id=batch,
+                pending=pending_payload,
+                primary_utterance_id=utterance_id,
+                source_utterance_ids=[item["utterance_id"] for item in sources],
+            )
 
     def set_state(self, worker, state, payload):
         with self.transaction() as conn:
@@ -212,56 +583,90 @@ class Ledger:
         stages.append("FINAL")
         return stages
 
-    def prepare(self, worker, ops, audio_sha256="", utterance_id=None, *, sources=None):
+    def prepare(
+        self,
+        worker,
+        ops,
+        audio_sha256="",
+        utterance_id=None,
+        *,
+        sources=None,
+        keypad_items=None,
+    ):
         current_time = now().astimezone(ZoneInfo("Asia/Kolkata"))
-        validated = validate_operations(ops, today=current_time.date())
-        sources = pending_sources(utterance_id, audio_sha256, sources)
-        batch = uid()
         with self.transaction() as conn:
-            self._validate_source(conn, worker, utterance_id, audio_sha256)
-            for item in sources:
-                self._validate_source(conn, worker, item["utterance_id"], item["audio_sha256"])
-            pending_ops = [op.pending_dict() for op in validated]
-            decision = self._validate_grounding(conn, worker, pending_ops, sources)
-            if any(item["role"] not in {"STATEMENT", "CLARIFICATION"} for item in sources):
-                raise ValueError("unexpected_identity_source")
-            identity = self._identity_details(decision) if decision is not None else None
-            if identity:
-                for op in pending_ops:
-                    op["employer"] = identity["employer_name"]
-            validated = validate_operations(pending_ops, today=current_time.date())
-            evaluation = self._evaluate_batch_gates(conn, worker, validated, decision, current_time)
-            is_speech = bool(sources)
-            stages = self._required_stages(identity, evaluation, is_speech=is_speech)
-            stage = stages[0]
-            self._state(
+            batch, _ = self._prepare_in_tx(
                 conn,
                 worker,
-                "AWAITING_CONFIRM",
-                dict(
-                    batch_id=batch,
-                    stage=stage,
-                    ops=pending_ops,
-                    audio_sha256=audio_sha256,
-                    utterance_id=utterance_id,
-                    sources=sources,
-                    input_mode="speech" if is_speech else "internal",
-                    identity_decision=identity,
-                    plausibility_reasons=list(evaluation.plausibility_reasons) if is_speech else [],
-                    duplicate_reasons=list(evaluation.duplicate_reasons) if is_speech else [],
-                    gate_policy=self.gate_policy.to_dict(),
-                    stage_acks={},
-                ),
+                ops,
+                audio_sha256,
+                utterance_id,
+                sources=sources,
+                keypad_items=keypad_items,
+                current_time=current_time,
             )
         return batch
 
-    def _validate_grounding(self, conn, worker, ops, sources):
+    def _prepare_in_tx(
+        self,
+        conn,
+        worker,
+        ops,
+        audio_sha256="",
+        utterance_id=None,
+        *,
+        sources=None,
+        keypad_items=None,
+        current_time: datetime,
+    ) -> tuple[str, dict]:
+        validated = validate_operations(ops, today=current_time.date())
+        sources = pending_sources(utterance_id, audio_sha256, sources)
+        keypad_list = pending_keypad_inputs(utterance_id, keypad_items)
+        batch = uid()
+        self._validate_source(conn, worker, utterance_id, audio_sha256)
+        for item in sources:
+            self._validate_source(conn, worker, item["utterance_id"], item["audio_sha256"])
+        pending_ops = [op.pending_dict() for op in validated]
+        decision = self._validate_grounding(conn, worker, pending_ops, sources, keypad_items=keypad_list)
+        if any(item["role"] not in {"STATEMENT", "CLARIFICATION"} for item in sources):
+            raise ValueError("unexpected_identity_source")
+        identity = self._identity_details(decision) if decision is not None else None
+        if identity:
+            for op in pending_ops:
+                op["employer"] = identity["employer_name"]
+        validated = validate_operations(pending_ops, today=current_time.date())
+        evaluation = self._evaluate_batch_gates(conn, worker, validated, decision, current_time)
+        is_speech = bool(sources)
+        stages = self._required_stages(identity, evaluation, is_speech=is_speech)
+        stage = stages[0]
+        pending_payload = dict(
+            batch_id=batch,
+            stage=stage,
+            ops=pending_ops,
+            audio_sha256=audio_sha256,
+            utterance_id=utterance_id,
+            sources=sources,
+            keypad_inputs=keypad_list,
+            input_mode="speech" if is_speech else "internal",
+            identity_decision=identity,
+            plausibility_reasons=list(evaluation.plausibility_reasons) if is_speech else [],
+            duplicate_reasons=list(evaluation.duplicate_reasons) if is_speech else [],
+            gate_policy=self.gate_policy.to_dict(),
+            stage_acks={},
+        )
+        self._state(conn, worker, "AWAITING_CONFIRM", pending_payload)
+        return batch, pending_payload
+
+    def _validate_grounding(self, conn, worker, ops, sources, *, keypad_items=None):
         if not sources:
             # Internal seeds/tests can construct strictly validated ledger rows.
             # There is no public endpoint accepting arbitrary operation JSON.
+            if keypad_items:
+                raise ValueError("unexpected_keypad_sources")
             return None
         recordings = []
         all_recordings = []
+        speech_clarifications = []
         for item in sources:
             row = (
                 conn.execute(
@@ -279,6 +684,8 @@ class Ledger:
             all_recordings.append(row)
             if item["role"] in {"STATEMENT", "CLARIFICATION"}:
                 recordings.append(row)
+                if item["role"] == "CLARIFICATION":
+                    speech_clarifications.append((item, row))
             elif item["role"] in STAGE_CONFIRMATION_ORDER and item["role"] != "CLARIFICATION":
                 if parse(row["stt_verbatim"] or "").intent != "CONFIRM_YES":
                     raise ValueError("invalid_identity_confirmation")
@@ -286,6 +693,112 @@ class Ledger:
                 raise ValueError("invalid_speech_sources")
         if not recordings:
             raise ValueError("invalid_speech_sources")
+        primary_id = recordings[0]["id"]
+        primary_sha = recordings[0]["audio_sha256"]
+        validated_keypad = pending_keypad_inputs(primary_id, keypad_items)
+        clarification_steps = None
+        if validated_keypad or any("step_index" in item for item, _ in speech_clarifications):
+            if any("step_index" not in item for item, _ in speech_clarifications):
+                raise ValueError("invalid_clarification_sources")
+            issued_events = []
+            accepted_events = []
+            for audit_row in conn.execute(
+                select(audit.c.event, audit.c.detail_json).where(
+                    audit.c.worker_id == worker,
+                    audit.c.event.in_(("KEYPAD_REVISION_ISSUED", "KEYPAD_INPUT_ACCEPTED")),
+                )
+            ):
+                try:
+                    detail = json.loads(audit_row.detail_json)
+                except (TypeError, ValueError):
+                    continue
+                if type(detail) is dict:
+                    if audit_row.event == "KEYPAD_REVISION_ISSUED":
+                        issued_events.append(detail)
+                    else:
+                        accepted_events.append(detail)
+
+            step_map: dict[int, dict] = {}
+            for item, rec in speech_clarifications:
+                step_idx = item["step_index"]
+                if step_idx in step_map:
+                    raise ValueError("invalid_clarification_sources")
+                step_map[step_idx] = dict(
+                    step_index=step_idx,
+                    kind="speech",
+                    recording=rec,
+                )
+            prev_keypad_rowid = 0
+            for kp in validated_keypad:
+                step_idx = kp["step_index"]
+                if step_idx in step_map:
+                    raise ValueError("invalid_clarification_sources")
+                kp_row = (
+                    conn.execute(
+                        select(
+                            keypad_inputs,
+                            literal_column("keypad_inputs.rowid").label("kp_order"),
+                        ).where(
+                            keypad_inputs.c.id == kp["keypad_id"],
+                            keypad_inputs.c.worker_id == worker,
+                        )
+                    )
+                    .mappings()
+                    .first()
+                )
+                if kp_row is None or kp_row["kp_order"] <= prev_keypad_rowid:
+                    raise ValueError("invalid_keypad_sources")
+                prev_keypad_rowid = kp_row["kp_order"]
+                expected_digest = keypad_record_digest(
+                    worker_id=worker,
+                    utterance_id=primary_id,
+                    revision=kp["revision"],
+                    step_index=step_idx,
+                    field=kp["field"],
+                    value_inr=kp["value_inr"],
+                )
+                if (
+                    kp_row["status"] == "REJECTED"
+                    or kp_row["utterance_id"] != primary_id
+                    or kp_row["revision"] != kp["revision"]
+                    or kp_row["step_index"] != step_idx
+                    or kp_row["field"] != kp["field"]
+                    or kp_row["value_inr"] != kp["value_inr"]
+                    or kp_row["record_sha256"] != expected_digest
+                    or kp["record_sha256"] != expected_digest
+                ):
+                    raise ValueError("invalid_keypad_sources")
+                expected_issued = dict(
+                    worker_id=worker,
+                    utterance_id=primary_id,
+                    audio_sha256=primary_sha,
+                    revision=kp["revision"],
+                    field=kp["field"],
+                    step_index=step_idx,
+                )
+                expected_accepted = dict(
+                    worker_id=worker,
+                    keypad_id=kp["keypad_id"],
+                    utterance_id=primary_id,
+                    revision=kp["revision"],
+                    step_index=step_idx,
+                    field=kp["field"],
+                    value_inr=kp["value_inr"],
+                    record_sha256=expected_digest,
+                )
+                if expected_issued not in issued_events or expected_accepted not in accepted_events:
+                    raise ValueError("invalid_keypad_sources")
+                step_map[step_idx] = dict(
+                    step_index=step_idx,
+                    kind="keypad",
+                    field=kp["field"],
+                    value_inr=kp["value_inr"],
+                )
+            total_steps = len(speech_clarifications) + len(validated_keypad)
+            if set(step_map.keys()) != set(range(total_steps)):
+                raise ValueError("invalid_clarification_sources")
+            clarification_steps = [step_map[idx] for idx in range(total_steps)]
+
         anchor = source_time(recordings[0]["created_at"])
         known_rows = [
             dict(id=row["id"], name=row["name"])
@@ -297,10 +810,17 @@ class Ledger:
             if source_time(row["created_at"]) <= anchor
         ]
         known = [row["name"] for row in known_rows]
-        validate_grounded_operations(ops, recordings, known)
-        replayed = parse(recordings[0]["stt_verbatim"], employers=known, today=anchor.date())
-        for row in recordings[1:]:
-            replayed = fill_field(replayed, replayed.missing[0], row["stt_verbatim"], employers=known)
+        validate_grounded_operations(
+            ops,
+            recordings,
+            known,
+            clarification_steps=clarification_steps,
+        )
+        replayed = replay_grounded_parse(
+            recordings,
+            known,
+            clarification_steps=clarification_steps,
+        )
         decision = resolve_employer(replayed.spoken_employer, known_rows, intent="ADD_ENTRIES")
         if decision.status not in {"exact", "auto_match", "candidate_question", "new_name_question"}:
             raise ValueError("unresolved_employer")
@@ -323,7 +843,7 @@ class Ledger:
     @staticmethod
     def _identity_binding(worker, payload):
         """Exact server consent scope, outside the historical financial chain."""
-        return dict(
+        binding = dict(
             worker_id=worker,
             identity_batch_id=payload.get("identity_batch_id"),
             final_batch_id=payload["batch_id"],
@@ -332,6 +852,9 @@ class Ledger:
             identity_decision=payload["identity_decision"],
             input_mode=payload["input_mode"],
         )
+        if payload.get("keypad_inputs"):
+            binding["keypad_inputs"] = payload["keypad_inputs"]
+        return binding
 
     @staticmethod
     def _stage_binding(
@@ -359,6 +882,7 @@ class Ledger:
             prior_sources=prior_sources,
             stage_sources=stage_sources,
             numeric_sources=numeric_sources(stage_sources),
+            keypad_inputs=list(payload.get("keypad_inputs") or []),
             ops=payload["ops"],
             identity_decision=payload.get("identity_decision"),
             input_mode=payload.get("input_mode"),
@@ -415,6 +939,7 @@ class Ledger:
 
         all_sources = payload["sources"]
         num_sources = numeric_sources(all_sources)
+        expected_keypad = pending_keypad_inputs(payload.get("utterance_id"), payload.get("keypad_inputs"))
 
         records = []
         for ack_stage in ordered_acked:
@@ -484,6 +1009,7 @@ class Ledger:
                 or detail.get("next_batch_id") != expected_next_batch
                 or prior_srcs != expected_sources
                 or detail.get("numeric_sources") != num_sources
+                or list(detail.get("keypad_inputs") or []) != expected_keypad
                 or detail.get("ops") != payload.get("ops")
                 or detail.get("identity_decision") != identity
                 or detail.get("input_mode") != payload.get("input_mode")
@@ -628,7 +1154,26 @@ class Ledger:
     def _attach_sources(self, conn, worker, entry_id, sources):
         for position, item in enumerate(sources):
             conn.execute(
-                insert(entry_sources).values(entry_id=entry_id, worker_id=worker, position=position, **item)
+                insert(entry_sources).values(
+                    entry_id=entry_id,
+                    worker_id=worker,
+                    position=position,
+                    **entry_source_item(item),
+                )
+            )
+
+    def _attach_keypad_inputs(self, conn, worker, entry_id, keypad_items):
+        for position, item in enumerate(keypad_items):
+            conn.execute(
+                insert(entry_keypad_inputs).values(
+                    entry_id=entry_id,
+                    keypad_input_id=item["keypad_id"],
+                    worker_id=worker,
+                    position=position,
+                    field=item["field"],
+                    value_inr=item["value_inr"],
+                    record_sha256=item["record_sha256"],
+                )
             )
 
     def confirm(self, worker, batch, answer, *, confirmation_source=None):
@@ -670,6 +1215,9 @@ class Ledger:
                     sources = pending_sources(
                         payload.get("utterance_id"), payload.get("audio_sha256", ""), payload.get("sources")
                     )
+                    keypad_list = pending_keypad_inputs(
+                        payload.get("utterance_id"), payload.get("keypad_inputs")
+                    )
                     prior_sources = [dict(item) for item in sources]
                     if payload.get("input_mode") != "speech" or not sources:
                         raise ValueError("invalid_pending_input_mode")
@@ -679,7 +1227,11 @@ class Ledger:
                     current_time = now().astimezone(ZoneInfo("Asia/Kolkata"))
                     validated = validate_operations(payload.get("ops"), today=current_time.date())
                     decision = self._validate_grounding(
-                        conn, worker, [op.pending_dict() for op in validated], sources
+                        conn,
+                        worker,
+                        [op.pending_dict() for op in validated],
+                        sources,
+                        keypad_items=keypad_list,
                     )
                     self._check_identity(
                         conn,
@@ -719,7 +1271,11 @@ class Ledger:
                         sources.append(stage_conf_source)
                         # Revalidate the full chronology and positive transcript.
                         self._validate_grounding(
-                            conn, worker, [op.pending_dict() for op in validated], sources
+                            conn,
+                            worker,
+                            [op.pending_dict() for op in validated],
+                            sources,
+                            keypad_items=keypad_list,
                         )
                     required_stages = self._required_stages(
                         payload.get("identity_decision"), evaluation, is_speech=True
@@ -736,6 +1292,7 @@ class Ledger:
                         stage=next_stage,
                         batch_id=next_batch,
                         sources=sources,
+                        keypad_inputs=keypad_list,
                         plausibility_reasons=list(evaluation.plausibility_reasons),
                         duplicate_reasons=list(evaluation.duplicate_reasons),
                         gate_policy=self.gate_policy.to_dict(),
@@ -770,17 +1327,21 @@ class Ledger:
                         successor["identity_ack_id"] = ack_row_id
                     self._state(conn, worker, "AWAITING_CONFIRM", successor)
                     self._mark_sources(conn, worker, source_ids(successor), "AWAITING_CONFIRM")
+                    self._mark_keypad_inputs(conn, worker, keypad_ids(successor), "AWAITING_CONFIRM")
                     return
             if answer:
                 sources = pending_sources(
                     payload.get("utterance_id"), payload.get("audio_sha256", ""), payload.get("sources")
                 )
+                keypad_list = pending_keypad_inputs(payload.get("utterance_id"), payload.get("keypad_inputs"))
                 numeric_sources = list(sources)
                 for item in sources:
                     self._validate_source(conn, worker, item["utterance_id"], item["audio_sha256"])
                 if confirmation:
                     sources.append(confirmation)
                 if state["state"] == "AWAITING_UNDO_CONFIRM":
+                    if keypad_list:
+                        raise ValueError("unexpected_keypad_sources")
                     proposal = payload.get("target")
                     if type(proposal) is not dict or type(proposal.get("id")) is not str:
                         raise ValueError("invalid_undo_target")
@@ -811,7 +1372,11 @@ class Ledger:
                     if payload.get("input_mode") != ("speech" if numeric_sources else "internal"):
                         raise ValueError("invalid_pending_input_mode")
                     decision = self._validate_grounding(
-                        conn, worker, [op.pending_dict() for op in validated], numeric_sources
+                        conn,
+                        worker,
+                        [op.pending_dict() for op in validated],
+                        numeric_sources,
+                        keypad_items=keypad_list,
                     )
                     self._check_identity(conn, worker, payload, decision, require_acceptance=True)
                     evaluation = self._evaluate_batch_gates(conn, worker, validated, decision, current_time)
@@ -855,10 +1420,13 @@ class Ledger:
                             ),
                         )
                         self._attach_sources(conn, worker, entry_id, sources)
+                        self._attach_keypad_inputs(conn, worker, entry_id, keypad_list)
             ids = source_ids(payload)
             if confirmation:
                 ids.append(confirmation["utterance_id"])
+            kp_ids = keypad_ids(payload)
             self._mark_sources(conn, worker, ids, "COMMITTED" if answer else "REJECTED")
+            self._mark_keypad_inputs(conn, worker, kp_ids, "COMMITTED" if answer else "REJECTED")
             conn.execute(delete(conversation).where(conversation.c.worker_id == worker))
             conn.execute(
                 insert(audit).values(
@@ -868,6 +1436,7 @@ class Ledger:
                         {
                             "batch_id": batch,
                             "source_utterance_ids": ids,
+                            "keypad_input_ids": kp_ids,
                             "confirmation_method": "voice" if confirmation else "button",
                         }
                     ),
@@ -898,13 +1467,37 @@ class Ledger:
                 .mappings()
                 .all()
             )
+            typed_links = (
+                conn.execute(
+                    select(
+                        entry_keypad_inputs,
+                        keypad_inputs.c.utterance_id,
+                        keypad_inputs.c.revision,
+                        keypad_inputs.c.step_index,
+                        keypad_inputs.c.status,
+                        keypad_inputs.c.created_at,
+                    )
+                    .join(keypad_inputs, entry_keypad_inputs.c.keypad_input_id == keypad_inputs.c.id)
+                    .where(
+                        entry_keypad_inputs.c.worker_id == worker,
+                        keypad_inputs.c.worker_id == worker,
+                    )
+                    .order_by(entry_keypad_inputs.c.position)
+                )
+                .mappings()
+                .all()
+            )
             by_entry = {}
             for item in sources:
                 by_entry.setdefault(item["entry_id"], []).append(dict(item))
+            keypad_by_entry = {}
+            for item in typed_links:
+                keypad_by_entry.setdefault(item["entry_id"], []).append(dict(item))
         voided = {r["voids_entry_id"] for r in rows if r["kind"] == "VOID"}
         for row in rows:
             row["status"] = "VOIDED" if row["id"] in voided else "ACTIVE"
             row["sources"] = by_entry.get(row["id"], [])
+            row["keypad_inputs"] = keypad_by_entry.get(row["id"], [])
         return [r for r in rows if employer_id is None or r["employer_id"] == employer_id]
 
     def employers(self, worker):
@@ -1000,7 +1593,16 @@ class Ledger:
         with self.transaction() as conn:
             # This explicit user-requested purge is the sole append-only exception.
             conn.exec_driver_sql("PRAGMA defer_foreign_keys=ON")
-            for table in (conversation, audit, entry_sources, entries, utterances, employers):
+            for table in (
+                conversation,
+                audit,
+                entry_keypad_inputs,
+                keypad_inputs,
+                entry_sources,
+                entries,
+                utterances,
+                employers,
+            ):
                 conn.execute(delete(table).where(table.c.worker_id == worker))
             conn.execute(delete(workers).where(workers.c.id == worker))
 
@@ -1020,5 +1622,26 @@ class Ledger:
                     )
                     .where(utterances.c.worker_id == worker)
                     .order_by(utterances.c.created_at, utterances.c.id)
+                ).mappings()
+            ]
+
+    def export_keypad_inputs(self, worker):
+        with self.engine.connect() as conn:
+            return [
+                dict(row)
+                for row in conn.execute(
+                    select(
+                        keypad_inputs.c.id,
+                        keypad_inputs.c.utterance_id,
+                        keypad_inputs.c.revision,
+                        keypad_inputs.c.step_index,
+                        keypad_inputs.c.field,
+                        keypad_inputs.c.value_inr,
+                        keypad_inputs.c.record_sha256,
+                        keypad_inputs.c.status,
+                        keypad_inputs.c.created_at,
+                    )
+                    .where(keypad_inputs.c.worker_id == worker)
+                    .order_by(keypad_inputs.c.created_at, keypad_inputs.c.id)
                 ).mappings()
             ]
