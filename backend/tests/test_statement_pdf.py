@@ -56,6 +56,73 @@ class FakePdfRenderer:
         return f"%PDF-1.7\n%FakeHisaabStatement:{digest}\n%%EOF\n".encode("ascii")
 
 
+def test_summary_endpoint_owned_month_totals_without_pdf_runtime_or_writes(tmp_path):
+    cfg = Settings(_env_file=None, data_dir=tmp_path, db_url=f"sqlite:///{tmp_path / 'summary.db'}")
+    app = main.create_app(cfg)
+    with TestClient(app) as client:
+        profile = client.post("/api/profile", json={}).json()
+        worker = profile["worker_id"]
+        headers = {"Authorization": f"Bearer {profile['token']}"}
+        seed_raw_entries(
+            app.state.ledger,
+            worker,
+            [("emp-1", "Sharma")],
+            [
+                dict(
+                    id="prior",
+                    employer_id="emp-1",
+                    kind="WORK",
+                    work_date="2026-09-30",
+                    days=1.0,
+                    rate_inr=300,
+                    amount_inr=300,
+                ),
+                dict(
+                    id="work",
+                    employer_id="emp-1",
+                    kind="WORK",
+                    work_date="2026-10-01",
+                    days=1.0,
+                    rate_inr=500,
+                    amount_inr=500,
+                ),
+                dict(id="pay", employer_id="emp-1", kind="PAYMENT", work_date="2026-10-02", amount_inr=801),
+                dict(
+                    id="future",
+                    employer_id="emp-1",
+                    kind="WORK",
+                    work_date="2026-11-01",
+                    days=1.0,
+                    rate_inr=500,
+                    amount_inr=500,
+                ),
+            ],
+        )
+        url = "/api/statement-summary?employer_id=emp-1&month=2026-10"
+        assert client.get(url).status_code == 401
+        foreign = client.post("/api/profile", json={}).json()
+        assert client.get(url, headers={"Authorization": f"Bearer {foreign['token']}"}).status_code == 404
+        assert client.get(url.replace("2026-10", "2026-13"), headers=headers).status_code == 400
+        before = app.state.ledger.integrity(worker)
+        response = client.get(url, headers=headers)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "private, no-store"
+        body = response.json()
+        assert body["opening_balance_inr"] == 300
+        assert body["period_earned_inr"] == 500
+        assert body["period_received_inr"] == 801
+        assert body["closing_balance_inr"] == -1
+        assert body["period_days_display"] == "1"
+        assert "rows" not in body and "worker_id" not in body and "chain_head" not in body
+        assert app.state.ledger.integrity(worker) == before
+        batch = app.state.ledger.prepare_void(worker, "work")
+        app.state.ledger.confirm(worker, batch, True)
+        assert client.get(url, headers=headers).json()["closing_balance_inr"] == -501
+        empty = client.get(url.replace("2026-10", "2026-12"), headers=headers).json()
+        assert empty["period_earned_inr"] == empty["period_received_inr"] == 0
+        assert empty["opening_balance_inr"] == empty["closing_balance_inr"] == -1
+
+
 def test_statement_endpoint_ownership_headers_and_failures(tmp_path):
     cfg = Settings(_env_file=None, data_dir=tmp_path, db_url=f"sqlite:///{tmp_path / 'api.db'}")
     app = main.create_app(cfg)
@@ -699,6 +766,15 @@ def test_html_escaping_forbidden_url_fetches_safe_filename_and_bounds():
         spec_html = render_statement_html(spec)
         assert "हिसाब की पर्ची" in spec_html
         assert len(spec_html.encode("utf-8")) <= MAX_STATEMENT_HTML_BYTES
+
+
+def test_statement_specimen_work_rows_have_exact_whole_rupee_earnings():
+    for specimen in specimen_statements().values():
+        for row in specimen.rows:
+            if row.kind == "WORK":
+                assert row.days_half_units * row.rate_inr == row.earned_inr * 2
+    multipage = specimen_statements()["multipage"]
+    assert multipage.closing_balance_inr == 16894
 
 
 # ==============================================================================

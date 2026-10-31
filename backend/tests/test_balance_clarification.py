@@ -42,6 +42,8 @@ def client(tmp_path):
         "missing_employer": "आज काम किया पाँच सौ दिहाड़ी",
         "missing_rate": "आज शर्मा जी के यहाँ काम किया",
         "resolved_query": "शर्मा जी का कितना बाकी है",
+        "live_reference": "शर्मा जी से कितना पैसा बाकी है?",
+        "live_transcript": "शर्मा जी से कितने पैसे बाकी हैं",
         "ram_ji": "राम जी",
         "undo": "आखिरी वाला हटाओ",
         "long": "श्री राम प्रसाद शर्मा जी",
@@ -95,6 +97,56 @@ def seed_two(client, identity):
 def counts(client, identity):
     ledger = client.app.state.ledger
     return len(ledger.entries(identity)), len(ledger.employers(identity))
+
+
+@pytest.mark.parametrize("name", ["live_reference", "live_transcript"])
+def test_live_balance_wording_answers_without_writes_or_other_profile_data(client, name):
+    identity, headers = worker(client)
+    other, _ = worker(client)
+    seed(client, identity)
+    seed(client, other, rate=900, paid=100)
+    before = counts(client, identity)
+    answer = speak(client, headers, name)
+    assert answer["state"] == "ANSWERED", answer
+    assert len(answer["balance_snapshot"]) == 1
+    assert answer["balance_snapshot"][0]["balance_inr"] == 300
+    assert "batch_id" not in answer
+    assert counts(client, identity) == before
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "शर्मा जी से कितना पैसा बाकी है?",
+        "शर्मा जी से कितने पैसे बाकी हैं",
+        "शर्मा जी का कितना रुपये बाकी है।",
+        "शर्मा जी का बाकी कितना पैसा है",
+        "शर्मा जी का हिसाब बताओ",
+    ],
+)
+def test_balance_query_wording(text):
+    from app.nlu.parse import parse
+
+    result = parse(text, employers=["शर्मा जी"])
+    assert result.intent == "QUERY_BALANCE"
+    assert result.query == "शर्मा जी"
+    assert result.ops == [] and result.missing == []
+
+
+@pytest.mark.parametrize("text", ["कितने पैसे बाकी हैं", "कितना पैसा बाकी है?"])
+def test_balance_wording_requires_employer(text):
+    from app.nlu.parse import parse
+
+    result = parse(text, employers=["शर्मा जी"])
+    assert result.intent == "QUERY_BALANCE"
+    assert result.query is None and result.missing == ["employer"]
+
+
+@pytest.mark.parametrize("text", ["आज दिन कैसा है", "पैसा बाकी है", "कितने पैसे मिले"])
+def test_general_or_receipt_wording_is_not_balance_query(text):
+    from app.nlu.parse import parse
+
+    assert parse(text, employers=["शर्मा जी"]).intent != "QUERY_BALANCE"
 
 
 @pytest.mark.parametrize("name", ["verma", "short", "suffix"])

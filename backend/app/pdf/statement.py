@@ -583,8 +583,9 @@ def specimen_statements() -> dict[str, StatementData]:
                     kind="WORK",
                     work_date=date_str,
                     days=1.5 if idx % 2 else 0.5,
-                    rate_inr=525,
-                    amount_inr=788 if idx % 2 else 263,
+                    # Even rate keeps half-day earnings in exact whole rupees.
+                    rate_inr=526,
+                    amount_inr=789 if idx % 2 else 263,
                 )
             )
 

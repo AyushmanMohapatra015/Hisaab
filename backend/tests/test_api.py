@@ -17,6 +17,35 @@ def wav_bytes():
     return content.getvalue()
 
 
+def test_bilingual_metadata_preserves_confirmation_and_exposes_void_target(client):
+    headers = profile(client)
+    draft = client.post(
+        "/api/utterance",
+        headers=headers,
+        files={"audio": ("sample.wav", wav_bytes(), "audio/wav")},
+    ).json()
+    assert draft["confirmation_context"]["identity_status"] == "new_name_question"
+    assert draft["confirmation_context"]["reasons"] == []
+    final = acknowledge_identity(client, headers, draft)
+    assert final["confirmation_stage"] == "FINAL"
+    client.post("/api/confirm", headers=headers, json={"batch_id": final["batch_id"], "answer": "yes"})
+    rows = client.get("/api/ledger", headers=headers).json()
+    payment = next(row for row in rows if row["kind"] == "PAYMENT")
+    for response in [
+        client.post(f"/api/entries/{payment['id']}/void", headers=headers),
+        client.post(
+            "/api/utterance", headers=headers, files={"audio": ("undo.wav", wav_bytes(), "audio/wav")}
+        ),
+    ]:
+        assert response.status_code == 200
+        body = response.json()
+        assert body["confirmation_stage"] == "VOID"
+        assert body["ops_preview"][0]["amount_inr"] == 200
+        assert body["ops_preview"][0]["date"] == payment["work_date"]
+        assert body["ops_preview"][0]["employer"]
+        assert client.get("/api/ledger", headers=headers).json() == rows
+
+
 @pytest.fixture
 def client(tmp_path):
     cfg = Settings(

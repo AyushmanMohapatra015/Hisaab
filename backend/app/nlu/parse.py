@@ -16,6 +16,13 @@ from .numbers_hi import NUMBER_TOKENS, parse_number
 MAX_KEYPAD_RUPEES = 999_999_999
 _KEYPAD_DIGITS_RE = re.compile(r"^[1-9][0-9]{0,8}$")
 _SUPPORTED_ADD_KINDS = frozenset({"WORK", "PAYMENT", "ADVANCE"})
+_BALANCE_QUERY_RE = re.compile(
+    r"(?:^|\s)(?:"
+    r"(?:कितना|कितने|कितनी)\s+(?:(?:पैसा|पैसे|रुपये)\s+)?(?:बाकी|देना)"
+    r"|बाकी\s+(?:कितना|कितने|कितनी)(?:\s+(?:पैसा|पैसे|रुपये))?"
+    r"|हिसाब\s+बताओ"
+    r")(?=\s|[।,!?]|$)"
+)
 
 
 class ParseResult(BaseModel):
@@ -87,7 +94,7 @@ def parse(transcript: str, employers=(), today: date | None = None) -> ParseResu
     if any(cue in text for cue in ("सबका हिसाब", "सभी का हिसाब")):
         return ParseResult(intent="QUERY_ALL")
     employer, spoken_employer, flags = _employer(text, employers)
-    if any(cue in text for cue in ("कितना बाकी", "कितना देना", "बाकी कितना", "हिसाब बताओ")):
+    if _BALANCE_QUERY_RE.search(text):
         decision = resolve_employer(spoken_employer, employers, intent="QUERY_BALANCE")
         employer = decision.employer_name if not flags and decision.status == "exact" else None
         return ParseResult(

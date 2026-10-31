@@ -183,6 +183,11 @@ def create_app(settings: Settings | None = None):
             batch_id=pending["batch_id"],
             ops_preview=ops,
             confirmation_stage=pending["stage"],
+            confirmation_context=dict(
+                identity_status=pending.get("identity_decision", {}).get("status"),
+                reasons=pending.get("plausibility_reasons") or [],
+                replaced=bool(prefix),
+            ),
             **extra,
         )
 
@@ -388,6 +393,8 @@ def create_app(settings: Settings | None = None):
                 "AWAITING_CONFIRM",
                 phrases.UNDO_ASK + phrases.preview([op]),
                 batch_id=batch,
+                confirmation_stage="VOID",
+                ops_preview=[op],
                 utterance_id=utterance_id,
             )
         if result.intent != "ADD_ENTRIES":
@@ -713,6 +720,33 @@ def create_app(settings: Settings | None = None):
                 employers = [e for e in employers if e["id"] == employer_id]
             return await answer_balance(identity, employers)
 
+    @app.get("/api/statement-summary")
+    async def statement_summary(employer_id: str = "", month: str = "", identity=Depends(worker)):
+        async with lock(identity):
+            try:
+                snapshot = app.state.ledger.statement_snapshot(identity, employer_id, month)
+            except StatementValidationError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            except StatementNotFoundError as exc:
+                raise HTTPException(404, "employer_not_found") from exc
+            except StatementLimitError as exc:
+                raise HTTPException(413, str(exc)) from exc
+            # Same owned, reconciled snapshot as the PDF; no private IDs, audio or raw rows.
+            fields = (
+                "employer_name",
+                "month",
+                "generated_at_ist",
+                "period_days_display",
+                "opening_balance_inr",
+                "period_earned_inr",
+                "period_received_inr",
+                "closing_balance_inr",
+            )
+            return JSONResponse(
+                {field: getattr(snapshot, field) for field in fields},
+                headers={"Cache-Control": "private, no-store"},
+            )
+
     @app.get("/api/statement.pdf")
     async def statement_pdf(employer_id: str = "", month: str = "", identity=Depends(worker)):
         async with lock(identity):
@@ -780,7 +814,12 @@ def create_app(settings: Settings | None = None):
                 amount_inr=target["amount_inr"],
             )
             return await reply(
-                identity, "AWAITING_CONFIRM", phrases.UNDO_ASK + phrases.preview([op]), batch_id=batch
+                identity,
+                "AWAITING_CONFIRM",
+                phrases.UNDO_ASK + phrases.preview([op]),
+                batch_id=batch,
+                confirmation_stage="VOID",
+                ops_preview=[op],
             )
 
     @app.get("/api/integrity")
