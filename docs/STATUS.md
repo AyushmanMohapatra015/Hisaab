@@ -1,5 +1,10 @@
 # Hisaab status — 2026-10-31
 
+2026-10-31: Owner delegated license choice. Added MIT for project code and
+project-authored documentation using the configured GitHub account name;
+landing image/video are excluded pending their own reuse terms. Public-release
+security gates still apply. Repository visibility is unchanged.
+
 2026-10-31: Public-repository cleanup prepared locally; raw agent uploads untracked
 with local copies retained, ignore rules/security policy/Dependabot and read-only
 CI permissions added. Publication NOT cleared: dependency alerts, Python audit

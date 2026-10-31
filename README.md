@@ -10,8 +10,11 @@ New or uncertain employer names require their own acknowledgement before the ful
 
 Use fictional records and the default mock mode. See [SECURITY.md](SECURITY.md)
 for private reporting and deployment precautions. External review packets and
-personal interview notes stay local. No license has been granted for reuse;
-the owner must choose a license before describing this as open source.
+personal interview notes stay local. The project code and project-authored
+documentation are available under the [MIT license](LICENSE). The landing
+artwork and video in `frontend/public/landing/` are excluded from that grant;
+their reuse depends on the respective creator and generation-service terms.
+See [asset provenance](frontend/public/landing/ASSETS.md).
 
 ## Run on Windows
 

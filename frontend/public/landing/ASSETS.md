@@ -10,6 +10,8 @@ These contain a synthetic notebook character, not private worker information.
 The video retains its visible generation watermark and known corner deformation.
 No claim of exclusive copyright or third-party asset licence is added here.
 The generated-media tool's applicable terms should be retained by the account owner.
+These two media files are excluded from the repository's MIT code license.
+Their inclusion in the repository is not a grant of permission to reuse them.
 
 External Agent 1 supplied the initial landing implementation; the coordinator
 reviewed, corrected, polished and integrated it. Attribution and checks:

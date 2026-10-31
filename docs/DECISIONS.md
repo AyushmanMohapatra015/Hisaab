@@ -1,5 +1,10 @@
 # Decisions
 
+2026-10-31: Use MIT for project code and project-authored documentation after
+owner delegated license choice. Exclude human-supplied/generated landing media;
+asset provenance does not establish a transferable reuse license. Keep public
+release blocked on the outstanding security and media-rights review.
+
 2026-10-31: Public-repository cleanup prepared locally; raw agent uploads untracked
 with local copies retained, ignore rules/security policy/Dependabot and read-only
 CI permissions added. Publication NOT cleared: dependency alerts, Python audit

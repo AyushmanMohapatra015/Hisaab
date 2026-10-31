@@ -20,7 +20,8 @@ Remaining before publication:
 - Dedicated full-history secret scan, classify candidates, rotate any real keys.
 - Retry Python audit; resolve/assess PWA advisories and verify build/browser flows.
 - Review historical uploads/docs for personal information and media rights.
-- Owner chooses license; no reuse license has been assigned.
+- MIT code license added after owner delegated the choice; landing artwork and
+  video are explicitly excluded. Confirm media rights before making public.
 - Verify collaborators, deploy keys, webhooks, Actions secrets/artifacts and refs.
 - Enable secret scanning, push protection, Dependabot alerts, private reporting
   and branch protections where available. Private branch protection query returned
