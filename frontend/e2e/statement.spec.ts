@@ -1,5 +1,10 @@
 import fs from 'fs/promises'
 import { expect, test, type Page, type Route } from '@playwright/test'
+
+// Existing Hindi-flow regressions explicitly select Hindi; English is tested separately.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => localStorage.setItem('hisaab-ui-language', 'hi'))
+})
 import { hi } from '../src/strings.hi'
 
 const VALID_PDF_A = Buffer.from('%PDF-1.7\n%' + 'A'.repeat(180) + '\n%%EOF\n', 'utf-8')
@@ -11,15 +16,15 @@ async function setupCommittedEmployer(page: Page) {
   await page.getByRole('button', { name: hi.mockAdd, exact: true }).click()
   // Stage 1: IDENTITY acknowledgement
   await expect(page.getByText('नया मालिक शर्मा जी जोड़ूँ?')).toBeVisible()
-  await page.getByRole('button', { name: hi.yes, exact: true }).click()
+  await page.getByRole('button', { name: hi.yes, exact: false }).click()
   // Stage 2: FINAL read-back confirmation
   await expect(page.getByText(/तारीख .*सही है\?/)).toBeVisible()
-  await page.getByRole('button', { name: hi.yes, exact: true }).click()
+  await page.getByRole('button', { name: hi.yes, exact: false }).click()
   // Part A / P0 financial expectation: 1 day @ 500 - 200 received = ₹300 balance
   const employerCard = page.getByRole('button', { name: /शर्मा जी.*दिन का काम/ })
   await expect(employerCard).toContainText('₹300')
   await employerCard.click()
-  await expect(page.getByRole('heading', { name: hi.statement, exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: hi.statementSection, exact: true })).toBeVisible()
 }
 
 test('prepares and downloads an authenticated statement PDF without leaking bearer tokens in URL or file', async ({ page }, testInfo) => {

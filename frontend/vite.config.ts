@@ -11,11 +11,11 @@ export default defineConfig({
     injectRegister: false,
     scope: '/app/',
     manifest: {
-      name: 'हिसाब · Hisaab', short_name: 'हिसाब', lang: 'hi',
+      name: 'Hisaab · हिसाब', short_name: 'Hisaab', lang: 'en',
       start_url: '/app/',
       scope: '/app/',
       display: 'standalone',
-      background_color: '#f5f2eb', theme_color: '#122c4d',
+      background_color: '#f4f0e8', theme_color: '#f4f0e8',
       icons: [{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
     },
     workbox: {

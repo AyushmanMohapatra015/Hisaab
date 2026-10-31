@@ -1,4 +1,9 @@
 ﻿import {expect, test, type Page} from '@playwright/test'
+
+// Existing Hindi-flow regressions explicitly select Hindi; English is tested separately.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => localStorage.setItem('hisaab-ui-language', 'hi'))
+})
 import {hi} from '../src/strings.hi'
 
 function wav() {
@@ -38,7 +43,7 @@ for (const field of ['rate','amount'] as const) {
     expect((await typed.json()).confirmation_stage).toBe('IDENTITY')
     expect(await (await page.request.get('/api/ledger',{headers})).json()).toEqual([])
     for (const expected of field === 'amount' ? ['PLAUSIBILITY','FINAL',undefined] : ['FINAL',undefined]) {
-      const button = page.getByRole('button',{name:hi.yes,exact:true})
+      const button = page.getByRole('button',{name:hi.yes,exact:false})
       await expect(button).toBeEnabled()
       const [response] = await Promise.all([
         page.waitForResponse(r => r.url().endsWith('/api/confirm')), button.click(),
@@ -94,7 +99,7 @@ test('double submit sends one authenticated request and holds navigation until r
   await expect.poll(()=>count).toBe(1)
   await expect(page.getByRole('button',{name:hi.settings,exact:true})).toBeDisabled()
   release()
-  await expect(page.getByRole('button',{name:hi.yes,exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:hi.yes,exact:false})).toBeVisible()
   expect(count).toBe(1)
 })
 

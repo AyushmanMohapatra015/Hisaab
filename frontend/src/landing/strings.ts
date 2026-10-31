@@ -1,57 +1,110 @@
-/** Landing page copy — English/Hindi, kept under 180 words total authored prose. */
-export const landing = {
-  // ── Nav ──
-  navBrand: 'हिसाब',
-  navBrandSub: 'HISAAB',
-  navHow: 'How it works',
-  navPrivacy: 'Privacy',
-  navOpen: 'Open Hisaab',
+export interface LandingStepItem {
+  readonly id: 'speak' | 'review' | 'confirm'
+  readonly numberLabel: string
+  readonly title: string
+  readonly description: string
+}
 
-  // ── Hero ──
-  headline: 'बोल दो, हिसाब पक्का।',
-  subline: 'A voice wage ledger for daily-wage workers. Speak your work and payments. Check before saving.',
-  ctaPrimary: 'Open Hisaab',
-  ctaSecondary: 'See an example',
+export interface ReviewAmountRow {
+  readonly id: 'earned' | 'received' | 'remaining'
+  readonly label: string
+  readonly value: string
+}
 
-  // ── How it works ──
-  howTitle: 'How it works',
-  step1Label: 'Speak',
-  step1Text: 'Tell Hisaab what work you did and what you were paid.',
-  step2Label: 'Check',
-  step2Text: 'Listen to the summary. See every detail before anything is saved.',
-  step3Label: 'Save',
-  step3Text: 'Confirm and your wage record is updated. Reject to start over.',
-
-  // ── Trust ──
-  trustTitle: 'Your record, your control',
-  trust1Title: 'Explicit confirmation',
-  trust1Text: 'Nothing is saved until you say yes. Every entry requires your approval.',
-  trust2Title: 'Private by default',
-  trust2Text: 'Your employer cannot see your records unless you choose to share them.',
-  trust3Title: 'Visible corrections',
-  trust3Text: 'Every correction is logged. You can review, export, or delete your data at any time.',
-  trustNote: 'Hisaab is a supporting personal record, not an official legal document.',
-
-  // ── Footer ──
-  footerCta: 'Open Hisaab',
-  footerNote: 'Built for daily-wage workers.',
-  footerAttr: 'Hisaab · Gnani.ai',
-
-  // ── Example labels ──
-  exampleLabel: 'Illustrative example',
-  exampleReplay: 'Replay',
-  exampleReview: 'Review example',
-  exampleNext: 'Next step',
-  exampleConfirmAction: 'Confirm example',
-  exampleReject: '✕ नहीं',
-  exampleRejected: 'Example discarded. No record saved.',
-  exampleSpoken: '"आज शर्मा जी के यहाँ काम किया, पाँच सौ दिहाड़ी, दो सौ मिले।"',
-  exampleEmployer: 'शर्मा जी',
-  exampleWork: 'काम',
-  exampleDate: 'आज',
-  exampleRate: '₹500',
-  exampleReceived: '₹200',
-  exampleBalance: '₹300',
-  exampleConfirm: '✓ हाँ, सही है',
-  exampleSaved: '✓ हिसाब लिख लिया',
+export const landingStrings = {
+  skipToContent: 'Skip to content',
+  brand: {
+    latin: 'Hisaab',
+    hindi: 'हिसाब',
+    href: '/',
+    ariaLabel: 'Hisaab home',
+  },
+  nav: {
+    ariaLabel: 'Primary navigation',
+    howItWorks: 'How it works',
+    howItWorksHref: '#how',
+    privacy: 'Privacy',
+    privacyHref: '#trust',
+    openApp: 'Open Hisaab',
+    openAppHref: '/app/',
+  },
+  assets: {
+    posterPath: '/landing/hero-poster.webp',
+    videoPath: '/landing/hero-motion.mp4',
+  },
+  hero: {
+    eyebrow: 'A Hindi voice wage ledger',
+    headlineHi: 'बोल दो, हिसाब पक्का।',
+    headlineLines: ['बोल दो,', 'हिसाब पक्का।'],
+    supporting: 'Record work and payments in Hindi. Review every entry before saving.',
+    primaryAction: 'Open Hisaab',
+    primaryHref: '/app/',
+    secondaryAction: 'See an example',
+    secondaryHref: '#example',
+    pointerCue: 'Move your pointer to turn',
+    playAnimation: 'Play animation',
+    stopAnimation: 'Stop animation',
+    artworkAlt: 'Terracotta pocket notebook with two small inset eyes, charcoal spine, and ivory paper edges',
+  },
+  how: {
+    eyebrow: 'How it works',
+    steps: [
+      {
+        id: 'speak',
+        numberLabel: '01',
+        title: 'Speak',
+        description: 'Say the day’s work and any payment received in Hindi.',
+      },
+      {
+        id: 'review',
+        numberLabel: '02',
+        title: 'Review',
+        description: 'Check the employer, date, and rupee amounts read back to you.',
+      },
+      {
+        id: 'confirm',
+        numberLabel: '03',
+        title: 'Confirm',
+        description: 'Approve the draft before it is written to your ledger.',
+      },
+    ] as const satisfies readonly LandingStepItem[],
+  },
+  example: {
+    id: 'example',
+    label: 'Illustrative example',
+    spokenLabel: 'Spoken in Hindi',
+    phraseHi: 'आज शर्मा जी के यहाँ काम किया, पाँच सौ दिहाड़ी, दो सौ मिले।',
+    employerValueHi: 'शर्मा जी',
+    employerMeta: 'Employer · Today',
+    stepLabels: {
+      speak: 'Speak',
+      review: 'Review',
+      confirm: 'Confirm',
+    },
+    amounts: [
+      { id: 'earned', label: 'Earned', value: '₹500' },
+      { id: 'received', label: 'Received', value: '₹200' },
+      { id: 'remaining', label: 'Remaining', value: '₹300' },
+    ] as const satisfies readonly ReviewAmountRow[],
+    statusDraft: 'Draft · not saved',
+    statusSaved: 'Example confirmed',
+    confirmButton: 'Confirm example entry',
+    resetButton: 'Reset example',
+    disclaimer: 'Example only — no account data is changed.',
+    liveAnnouncementDraft: 'Illustrative example reset to draft. Waiting for confirmation.',
+    liveAnnouncementSaved: 'Illustrative example confirmed. ₹500 earned, ₹200 received, ₹300 remaining.',
+  },
+  trust: {
+    id: 'trust',
+    eyebrow: 'Privacy & control',
+    confirmTitle: 'Entries require your confirmation.',
+    confirmBody: 'Spoken details stay a draft until you check the numbers and confirm.',
+    shareTitle: 'Sharing is your choice.',
+    shareBody: 'Download a Hindi statement when you need one. You decide who receives it.',
+  },
+  footer: {
+    note: 'A supporting personal record, not an official legal document.',
+    openApp: 'Open Hisaab',
+    openAppHref: '/app/',
+  },
 } as const

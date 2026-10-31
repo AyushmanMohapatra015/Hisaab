@@ -1,10 +1,12 @@
 ﻿import { useEffect, useRef, useState } from 'react'
-import { hi } from '../strings.hi'
+import { hi as hindi } from '../strings.hi'
+import type {en} from '../strings.en'
 
 export type KeypadField = 'rate' | 'amount'
-type Props = {field: KeypadField; pending: boolean; onSubmit: (value: string) => void; onCancel: () => void}
+type Props = {field: KeypadField; pending: boolean; strings?: typeof en; onSubmit: (value: string) => void; onCancel: () => void}
 
-export function Keypad({field, pending, onSubmit, onCancel}: Props) {
+export function Keypad({field, pending, strings, onSubmit, onCancel}: Props) {
+  const hi = strings ?? hindi
   const [value, setValue] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const valid = /^[1-9][0-9]{0,8}$/.test(value)

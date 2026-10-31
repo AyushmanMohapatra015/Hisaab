@@ -4,6 +4,11 @@
  * Run with: npx playwright test e2e/screenshots.spec.ts --project=desktop
  */
 import { expect, test, type Page } from '@playwright/test'
+
+// Existing Hindi-flow regressions explicitly select Hindi; English is tested separately.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => localStorage.setItem('hisaab-ui-language', 'hi'))
+})
 import { resolve } from 'path'
 
 const screenshotDir = resolve(process.cwd(), '..', 'data', 'screenshots')

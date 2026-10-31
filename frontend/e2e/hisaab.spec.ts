@@ -1,5 +1,10 @@
 import { expect, test } from '@playwright/test'
 
+// Existing Hindi-flow regressions explicitly select Hindi; English is tested separately.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => localStorage.setItem('hisaab-ui-language', 'hi'))
+})
+
 // ── Existing worker test — updated URL from / to /app/ ──
 test('worker confirms a batch, checks the ledger, voids payment, exports and deletes', async ({page}) => {
   await page.goto('/app/')
@@ -27,7 +32,7 @@ test('worker confirms a batch, checks the ledger, voids payment, exports and del
   expect(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
   await page.getByRole('button',{name:'सेटिंग',exact:true}).click()
   const download = page.waitForEvent('download')
-  await page.getByRole('button',{name:'↓ मेरा डेटा डाउनलोड करें'}).click()
+  await page.getByRole('button',{name:'मेरा डेटा डाउनलोड करें',exact:false}).click()
   expect((await download).suggestedFilename()).toBe('hisaab-export.json')
   await page.getByRole('button',{name:'रिकॉर्ड जाँचें'}).click()
   await expect(page.getByText('✓ रिकॉर्ड की कड़ियाँ सही हैं')).toBeVisible()
@@ -42,7 +47,7 @@ test('landing loads and CTA links to worker app', async ({page}) => {
   await page.goto('/')
   // Hero content is visible
   await expect(page.getByRole('heading', {name: 'बोल दो, हिसाब पक्का।'})).toBeVisible()
-  await expect(page.getByText('Speak your work and payments')).toBeVisible()
+  await expect(page.getByText('Record work and payments in Hindi. Review every entry before saving.')).toBeVisible()
   // Primary CTA links to /app/
   const cta = page.getByRole('link', {name: /Open Hisaab/}).first()
   await expect(cta).toBeVisible()
@@ -69,10 +74,10 @@ test('landing sections and navigation work', async ({page}) => {
   // How it works section
   await expect(page.getByRole('heading', {name: 'How it works'})).toBeVisible()
   await expect(page.getByRole('heading', {name: 'Speak'})).toBeVisible()
-  await expect(page.getByRole('heading', {name: 'Check'})).toBeVisible()
-  await expect(page.getByRole('heading', {name: 'Save'})).toBeVisible()
+  await expect(page.getByRole('heading', {name: 'Review', exact:true})).toBeVisible()
+  await expect(page.getByRole('heading', {name: 'Confirm', exact:true})).toBeVisible()
   // Trust section
-  await expect(page.getByRole('heading', {name: 'Your record, your control'})).toBeVisible()
+  await expect(page.getByRole('heading', {name: 'Privacy & control'})).toBeVisible()
   // Illustrative example label
   await expect(page.getByText('Illustrative example')).toBeVisible()
   // Footer CTA

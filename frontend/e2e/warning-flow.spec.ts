@@ -1,5 +1,10 @@
 import { expect, test } from '@playwright/test'
 
+// Existing Hindi-flow regressions explicitly select Hindi; English is tested separately.
+test.beforeEach(async ({page}) => {
+  await page.addInitScript(() => localStorage.setItem('hisaab-ui-language', 'hi'))
+})
+
 test('duplicate warning needs acknowledgement and a separate final yes', async ({ page }) => {
   await page.goto('/app/')
   await page.getByRole('button', { name: 'शुरू करें →' }).click()
