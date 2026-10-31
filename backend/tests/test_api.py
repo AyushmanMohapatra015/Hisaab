@@ -1,6 +1,7 @@
 import io
 import json
 import wave
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,7 +18,10 @@ def wav_bytes():
     return content.getvalue()
 
 
-def test_bilingual_metadata_preserves_confirmation_and_exposes_void_target(client):
+def test_bilingual_metadata_preserves_confirmation_and_exposes_void_target(client, monkeypatch):
+    # Full response equality includes signed URLs. Freeze only the media module's
+    # clock so crossing a wall-clock second cannot change expiry/signature fields.
+    monkeypatch.setattr("app.api.media.time", SimpleNamespace(time=lambda: 1793444400))
     headers = profile(client)
     draft = client.post(
         "/api/utterance",

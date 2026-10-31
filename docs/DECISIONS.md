@@ -1,5 +1,10 @@
 # Decisions
 
+2026-10-31: Fix the CI response-equality test's signing clock dependency rather
+than changing production URL expiry or weakening financial/provenance assertions.
+Use a test-scoped module-clock substitute; leave shared time and other tests alone.
+Preserve pushed commits and deliver the correction as a normal follow-up commit.
+
 2026-10-31: Adapt immediate speech collection to the owner's solo availability.
 Use self-recorded fictional scenarios with exact reference review; preserve the
 independent-user study as unmet rather than claiming it complete. Retire obsolete

@@ -1,5 +1,14 @@
 # Hisaab status — 2026-10-31
 
+2026-10-31: Investigated failed GitHub run 41195060806 for pushed f1fa6af: frontend
+passed; backend had one timing-sensitive test failure (752 passed). Complete ledger
+response equality compared freshly signed audio URLs across a second boundary.
+Fixed by freezing only that test's media clock; full equality retained, no app
+change. Local full backend now 747 passed/six skips/one warning; Ruff, offline
+smoke and diff checks pass. Focused 31 tests also pass with workspace --basetemp.
+Fix is local pending user follow-up commit/push; remote CI is not yet rerun.
+See docs/changes/github-ci-clock-fix.md. No paid calls or history rewrite.
+
 2026-10-31: Pre-commit backend run reproduced Windows Temp permission failure
 (pytest-of-ayush, WinError 5), not HTTP 404. Earlier suggested Git-check command
 omitted the already documented workspace --basetemp workaround. Full rerun with
