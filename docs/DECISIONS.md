@@ -1,5 +1,10 @@
 # Decisions
 
+2026-10-31: Public-repository cleanup prepared locally; raw agent uploads untracked
+with local copies retained, ignore rules/security policy/Dependabot and read-only
+CI permissions added. Publication NOT cleared: dependency alerts, Python audit
+network failure and historical-secret classification remain. See PUBLIC_RELEASE_REVIEW.md.
+
 2026-10-31: Fix the CI response-equality test's signing clock dependency rather
 than changing production URL expiry or weakening financial/provenance assertions.
 Use a test-scoped module-clock substitute; leave shared time and other tests alone.

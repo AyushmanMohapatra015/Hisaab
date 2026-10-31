@@ -6,6 +6,13 @@ Built from the [build brief](<Hisaab Build Plan and Agent Brief.md>): English/Hi
 
 New or uncertain employer names require their own acknowledgement before the full entry read-back and a separate final save confirmation. Existing resolved employers go directly to the read-back. See [employer resolution and consent](docs/changes/employer-resolution.md).
 
+## Security and public contributions
+
+Use fictional records and the default mock mode. See [SECURITY.md](SECURITY.md)
+for private reporting and deployment precautions. External review packets and
+personal interview notes stay local. No license has been granted for reuse;
+the owner must choose a license before describing this as open source.
+
 ## Run on Windows
 
 From this repository's root (Python 3.11+ and Node 20.19+/22.12+):

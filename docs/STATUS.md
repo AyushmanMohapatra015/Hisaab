@@ -1,5 +1,10 @@
 # Hisaab status — 2026-10-31
 
+2026-10-31: Public-repository cleanup prepared locally; raw agent uploads untracked
+with local copies retained, ignore rules/security policy/Dependabot and read-only
+CI permissions added. Publication NOT cleared: dependency alerts, Python audit
+network failure and historical-secret classification remain. See PUBLIC_RELEASE_REVIEW.md.
+
 2026-10-31: Investigated failed GitHub run 41195060806 for pushed f1fa6af: frontend
 passed; backend had one timing-sensitive test failure (752 passed). Complete ledger
 response equality compared freshly signed audio URLs across a second boundary.

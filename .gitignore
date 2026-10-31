@@ -22,3 +22,17 @@ frontend/test-results/
 
 # Generated external-review snapshots
 Agent1/
+Agent2/
+Agent_Keypad/
+Responses_Agent1/
+Responses_Keypad/
+docs/HISAAB_TECH_INTERVIEW_PREP.txt
+
+# Local credentials and runtime data
+*.key
+*.pem
+*.p12
+*.pfx
+*.sqlite
+*.sqlite3
+*.db
