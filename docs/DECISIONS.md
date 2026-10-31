@@ -1,5 +1,151 @@
 # Decisions
 
+2026-10-31: Adapt immediate speech collection to the owner's solo availability.
+Use self-recorded fictional scenarios with exact reference review; preserve the
+independent-user study as unmet rather than claiming it complete. Retire obsolete
+local TLS private keys after confirming every phone container stopped/no restart.
+
+2026-10-31: Defer phone checks to standard HTTPS deployment rather than installing
+a local root CA, per owner choice. Stop both hotspot services. Keep local demo
+rehearsal explicitly labelled practice; no live speech, user-study or physical-device
+claims from mocked examples. Final filming and any paid calls remain separate gates.
+
+2026-10-31: After owner switched to personal hotspot, prepare a separate mock-only
+phone review service bound to that interface IP. Use a short-lived local CA with
+manual phone trust, public-certificate-only download, no automatic Windows trust
+or firewall changes. Preserve the laptop ledger separately; stop temporary services
+before changing networks and remove the phone test certificate after review.
+
+2026-10-31: Do not expose the review app on shared university Wi-Fi. Keep localhost
+bindings and existing firewall/network profile. Use a personal hotspot or trusted
+home network for human-assisted phone HTTPS setup. Certificate trust requires
+explicit manual handling and cleanup; no global trust installation is automatic.
+
+2026-10-31: Finish acceptance before optional RAG, per owner choice. Correct inline
+deletion-review keyboard behavior with Cancel as initial focus and Escape as an
+idle cancellation; preserve explicit destructive confirmation and in-flight purge
+semantics. Keep this nonmodal review inline rather than introducing a focus trap.
+
+2026-10-31: Onboarding should distinguish a rejected access code from other
+failures using fixed English/Hindi templates. Trim accidental outer whitespace
+in the submitted UI value; preserve exact server-side code verification, session
+guards and unrelated API error behavior. Do not infer a server outage when the
+documented code succeeds in fresh browser sessions.
+
+2026-10-31: Respect the owner's order: deployment comes last. Continue local
+acceptance preparation and recoverability without creating cloud resources.
+Use a stopped full synthetic data volume for the recovery drill and restore into
+a separate empty volume; verify file hashes, accounting, media and owned ledger
+behavior. Do not use an older snapshot to refresh a live call allowance. Keep
+simulation-card usability results distinct from actual STT/read-back detection.
+See docs/changes/local-recovery-drill.md and docs/ACCEPTANCE_RUNBOOK.md.
+
+2026-10-31: Prepare Render as a mock-only, single-worker Docker service with
+explicit persistent paths and a generated profile-creation access code. Fail
+startup on live settings or an unwritable data directory rather than using
+ephemeral storage. Applying the Blueprint is a separate paid-resource decision:
+promotional-credit eligibility and actual charges must be reviewed first.
+Native Linux PDF rendering/download now works locally; this does not establish
+cloud disk permissions, physical-phone acceptance or human PDF approval.
+See docs/RENDER_DEPLOYMENT.md and docs/changes/render-and-native-pdf-readiness.md.
+
+2026-10-30: Integrate external screenshot review against actual current code,
+prioritizing explicit final-batch scope, neutral unsaved state and bilingual amount
+hierarchy. Preserve acknowledgement gates, atomic backend writes and source data.
+Block accidental practice-example replacement during pending confirmation. Keep
+native disclosures, avoid a sticky overlay and do not invent a projected balance.
+Recently saved remains unimplemented. See external-ui-review-integration.md.
+
+2026-10-30: Finish app polish with a coherent original SVG action set and short
+interaction feedback, preserving visible template labels and reduced motion.
+Show preparation progress only for the requested export format; never imply a
+download/share succeeded based on a press. Retain the current screen hierarchy
+and keep proposed bottom-space features unimplemented until human approval.
+See docs/changes/action-icon-polish.md.
+
+2026-10-30: Restrict recording workspace to Home. Keep employer pages centered and
+focused on owned records/exports, with explicit inline removal review bound to
+the initiating employer. Stop capture/playback on entry and block hidden automatic
+recording. Bottom-space additions remain unimplemented pending the human's review;
+whitespace is preferable to decoration without a task. Current human checklist:
+docs/REMAINING_HUMAN_TASKS.md.
+
+2026-10-30: Refine the worker app as a consistent ledger workspace: compact
+notices, entries ahead of exports, grouped Settings and original outlined SVGs.
+Keep motion tied to interaction/actual state and disable it for reduced motion;
+retain the measured microphone halo. No external icon runtime or decorative
+animation dependency. Preserve confirmation, session/export and microphone guards.
+See docs/changes/worker-ui-coherence.md for design findings and actual verification.
+
+2026-10-30: Select Super Doc F6 as a bounded P1 monthly summary image. Reuse the
+owned PDF snapshot and existing export lifecycle; render a local PNG using fixed
+Hindi/English templates and authoritative whole-rupee amounts. Keep detailed rows
+in the PDF, disclose sharing privacy, and avoid new services/dependencies or any
+ledger mutation. Do not claim a full multipage image statement or physical-phone
+share validation. See docs/changes/monthly-summary-image.md.
+
+2026-10-30: Use existing measured microphone RMS for decorative recording feedback
+instead of an autonomous pulse; preserve silence detection, permission and cleanup
+semantics. Keep reduced-motion presentation static and make the Hindi test phrase
+available alongside its fixed English meaning. See microphone-feedback.md.
+
+2026-10-30: Keep Settings free of recording and read-back controls. Release active
+capture on entry and suppress hidden playback/automatic recording while preserving
+unconfirmed review state for return. Details: docs/changes/settings-only.md.
+
+2026-10-30: Execute only the explicit four-additional-attempt laptop allowance
+against the existing cumulative usage DB (2 -> hard cap 6). Keep .env unchanged,
+automatic voice confirmation off, and preserve separate live/mocked profiles.
+Human listening feedback records one successful app flow, not general accuracy.
+Assess Evon as a possible bounded extractor/query planner; do not integrate or
+rent compute without measured need and a documented endpoint/runtime decision.
+
+2026-10-30: Resolve laptop codec readiness using an ignored project-local FFmpeg
+runtime and a forced-mock launcher, without altering global PATH or .env. Keep
+practice beeps explicitly labelled; do not replace them with misleading cached
+audio or enable paid speech automatically. See docs/changes/local-audio-runtime.md.
+
+2026-10-30: Prioritize laptop acceptance with optional iPhone Safari checks while
+Android hardware is unavailable. Do not equate laptop/iPhone evidence with the
+brief's Android acceptance. Correct inconsistent synthetic PDF earnings, preserve
+historical PDFs and label Chromium review artifacts separately from production
+WeasyPrint. See docs/changes/statement-visual-review.md.
+
+2026-10-30: At the human's request, integrate the worker redesign with English
+default and a remembered Hindi option. Expose read-only owned confirmation context
+and void target metadata so English reviews use authoritative fields rather than
+parsing Hindi prose. Keep Hindi speech/PDF scope explicit and all financial gates
+unchanged. See docs/changes/worker-bilingual-integration.md for actual verification.
+
+2026-10-30: Add a remembered Hindi/English UI choice to the isolated worker
+redesign using fixed dictionaries and existing structured turn fields. Preserve
+original names/Hindi audio and confirmation semantics. English interface does
+not imply English speech/PDF support. Unknown replies explicitly retain original
+Hindi instead of generated translations. See WORKER_ENGLISH_PREVIEW.md.
+
+2026-10-30: Respond to the human's worker-UI concerns with a complete isolated
+interface preview using the existing mock backend, before replacing /app/.
+Use the landing's palette and typography while preserving the worker's financial
+confirmation flow. Review scope: docs/design/WORKER_INTERFACE_PREVIEW.md.
+
+2026-10-30: After the human accepted the polished preview and requested next tasks,
+integrate the notebook public landing into the existing multi-entry frontend.
+Preserve worker/PWA behavior and current dependency lockfile; serve a separate
+mock-only local review process. Known media defects remain documented rather
+than presenting the animation as final-quality. See landing-integration.md.
+
+2026-10-30: Assemble external Agent 1's landing proposal as an isolated local
+preview before replacing the existing public landing. Reuse installed dependencies
+without network installation; retain /app/ as the eventual link destination.
+Correct mobile/motion behavior locally and request visual feedback on the runnable
+result. Review and actual verification: docs/changes/landing-preview-review.md.
+
+2026-10-30: Proceed with the human-accepted Gemini notebook video for the landing
+prototype despite documented corner deformation and watermark. Keep the original
+and watermark intact. Use a charcoal hero with warm ivory lower sections; mobile
+and reduced-motion default to the poster. Builder output is reviewed before local
+integration; the worker ledger redesign remains a separate design decision.
+
 | Date | Decision | Reason |
 |---|---|---|
 | 2026-10-28 | Reserve profile-wide daily application retries in existing audit metadata, default 20 per IST day | Bound retries across recordings and restarts atomically with the per-recording counter; full-profile purge removes reservation records |
@@ -102,3 +248,60 @@ reject invalid edits without sanitization; requests are scoped to session/revisi
 with double-submit and stale-result guards. Earlier incomplete-handoff notes are
 historical and superseded by this completion. Existing TestClient deprecation
 warning and Windows symlink skips remain; these are not live speech measurements.
+
+2026-10-30: Prepared first real-speech workflow in docs/first-live-check.md and scripts/check_live_readiness.py. Offline check: config valid, no key configured, mock=True, attempt budget=0, recording missing. Network/provider calls=0. HUMAN: dashboard balance/access, privately configured key, one reviewed synthetic-content Hindi recording and explicit one-STT-attempt allowance. Recording instructions created under ignored data/live-check/RECORD_FIRST.txt. No live defaults changed.
+
+
+2026-10-30: First live validation used exactly one STT attempt with persistent cap 1, no retries or TTS. Preserve the observed parser failure rather than changing the human query truth. Fix balance-query phrase coverage offline before expanding live checks. Keep v2.5 default; one sample is insufficient for accuracy or model comparisons.
+
+
+2026-10-30 P0: Extend deterministic balance-query recognition to bounded Hindi
+singular/plural quantifiers with optional money nouns. Keep exact owned employer
+resolution and missing-employer clarification. Add query vocabulary to employer
+boundaries so an employer-free question cannot become a newly inferred name.
+Validate using cached text and synthetic API fixtures; no extra paid calls.
+Record INR 0.04 as human-reported cost for the first request only.
+
+
+2026-10-30: User requested the TTS check. Allocate one additional attempt with
+cumulative cap 2, retaining prior STT usage. Do not infer model identity or Hindi
+pronunciation from successful binary audio. Preserve provider WAV with sentinel
+length and separately remux local listening copy. Agent 1 gets two sequential
+web-agent tasks: bounded acceptance tooling first, then refreshed offline review
+report. Never supply credentials, real recordings or private evidence to that agent.
+
+
+2026-10-30: Follow user-requested reference-first MotionSites workflow. Prepare
+adapted prompt and asset prompts before app implementation. Mainframe public
+cursor-video prompt is working reference; paper-ledger companion is a proposed
+original asset subject. Preserve worker flow and /app/ route; export builder source
+for local review instead of replacing frontend or publishing automatically.
+Reference font/video URLs are not accepted as proof of asset reuse rights.
+
+
+2026-10-30: Integrate corrected Agent 1 Speech Acceptance A as developer tooling.
+Use exclusive fresh run directories and per-run production-client caches rather
+than trusting a shared diagnostic cache. Require total-cap explicitly, restrict
+origin to api.vachana.ai and preserve cumulative usage. Treat ordinary truncated
+WAVs as invalid; known length sentinels remain diagnosed with actual PCM duration.
+Generic setup failures use unknown accounting where precise facts are unavailable;
+report-write failure retains known attempt accounting in returned JSON. Existing
+production clients, worker flows and request schemas remain unchanged.
+
+
+2026-10-30: Speech Acceptance B handoff uses three refreshed source attachments;
+web agent implements offline review tooling only. Legacy first-check reports must
+not be silently treated as Part A schema. Frontend character research recommends
+shortlisting a recognizable original wage notebook and faceless notebook variant
+before video generation, rather than assuming the earlier folded-paper concept
+will read as a ledger. Final subject remains a human design choice; reference
+composition and existing asset prompts are not changed by this recommendation.
+
+
+2026-10-30: Complete Speech Acceptance B in this workspace after external response
+interruption. Keep original response intact. Human evidence never overrides failed
+transport/parser/audio; require exact report/audio hashes and applicable review
+checks. Summaries omit raw transcripts, keep anonymous IDs, separate cost units,
+and do not authenticate local reports or claim production readiness. Earlier
+first-call ad-hoc reports remain legacy historical evidence; no paid calls are
+made merely to fit the new schema. No additional Agent 1 response is required.

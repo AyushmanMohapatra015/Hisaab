@@ -2,7 +2,7 @@
 
 **बोल दो, हिसाब पक्का।** A Hindi voice wage ledger for daily-wage workers. Gnani Prisma v2.5 transcribes an utterance; deterministic rules extract work and payments; Timbre v3.0 reads the proposed entry back. An explicit yes commits it atomically. Undo adds a VOID, preserving the original record.
 
-This is an initial working implementation of the [build brief](<Hisaab Build Plan and Agent Brief.md>), not a completed challenge submission. See [implementation status](docs/STATUS.md) for remaining work and human tasks.
+Built from the [build brief](<Hisaab Build Plan and Agent Brief.md>): English/Hindi interface, staged confirmations, numeric fallback, employer ledgers, native Hindi PDF statements and monthly image summaries. Local container recovery and PDF download have been verified. Broader speech, physical-device and real-user acceptance remain; deployment is deferred until the end. See [implementation status](docs/STATUS.md) and the [acceptance runbook](docs/ACCEPTANCE_RUNBOOK.md).
 
 New or uncertain employer names require their own acknowledgement before the full entry read-back and a separate final save confirmation. Existing resolved employers go directly to the read-back. See [employer resolution and consent](docs/changes/employer-resolution.md).
 
@@ -80,6 +80,6 @@ The backend uses SQLite WAL, integer rupees, Asia/Kolkata dates, hashed bearer t
 
 The per-worker hash chain can reveal modifications to existing rows. A server holding the chain can rewrite it or remove its tail, so it is a supporting personal record, not independent legal proof. Exports include ledger metadata, not bearer tokens. Nothing is shared with an employer automatically. All examples and demo seed names are synthetic.
 
-Original and converted recordings and generated speech caches expire on startup and hourly under `AUDIO_RETENTION_DAYS` (default 30); hashes and ledger history remain. Expired recordings cannot be retried. See [recording retention](docs/changes/audio-retention.md) and [generated speech and lock lifecycle](docs/changes/privacy-lifecycle.md). Inactive profile locks are released after their final request; one server worker is still required. Rate-limit refinements, PDF statements, complete evaluation, real-device validation and deployment remain on the backlog. Do not present this development milestone as production ready. Use [recording cards](docs/situation_cards.md) to prepare consented, synthetic recordings.
+Original and converted recordings and generated speech caches expire on startup and hourly under `AUDIO_RETENTION_DAYS` (default 30); hashes and ledger history remain. Expired recordings cannot be retried. See [recording retention](docs/changes/audio-retention.md) and [generated speech and lock lifecycle](docs/changes/privacy-lifecycle.md). Inactive profile locks are released after their final request; one server worker is still required. PDF statements and retry limits are implemented; broader acceptance and deployment remain pending. See [backup and recovery](docs/BACKUP_RECOVERY.md) for the tested local recovery scope and remaining operational work. Use [recording cards](docs/situation_cards.md) to prepare consented, synthetic recordings.
 
 For this host's Codex provisioning failure, see [Windows troubleshooting](docs/windows-development.md).

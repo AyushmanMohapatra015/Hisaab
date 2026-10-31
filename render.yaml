@@ -1,0 +1,34 @@
+# Paid resources: review credit eligibility and displayed cost before applying.
+services:
+  - type: web
+    name: hisaab-practice
+    runtime: docker
+    plan: 0.5c-512mb
+    region: singapore
+    numInstances: 1
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: python scripts/run_render_practice.py
+    healthCheckPath: /api/health
+    autoDeployTrigger: "off"
+    disk:
+      name: hisaab-practice-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: GNANI_MOCK
+        value: "1"
+      - key: CREDIT_CALL_BUDGET
+        value: "0"
+      - key: CONFIRM_BY_VOICE
+        value: "0"
+      - key: DATA_DIR
+        value: /data/practice
+      - key: DB_URL
+        value: sqlite:////data/practice/hisaab.db
+      - key: LLM_PROVIDER
+        value: none
+      - key: DEMO_ACCESS_CODE
+        generateValue: true

@@ -37,7 +37,7 @@ provider accuracy or latency claim.
 The [STT REST page](https://docs.gnani.ai/api/STT/speech-to-text), read 2026-10-29,
 documents a 30-second clip maximum and optional `model=prisma-v3.0`; omitting
 `model` selects Prisma v2.5. Our client omits it and caps browser recordings at
-25 seconds. Verify the actual returned model before assigning evaluation results.
+25 seconds. The default v2.5 request omits model; opt-in v3 sends it explicitly. Verify the actual returned model before assigning evaluation results.
 Older checklist references to clips exceeding 60 seconds are historical; use the
 current 30-second boundary for any separately authorized limit probe.
 
@@ -62,3 +62,5 @@ Odia support in a text model alone does not establish a working Odia voice ledge
 That requires verified STT/TTS support and quality, Odia number parsing/templates,
 fonts and independent language-specific acceptance tests. No Odia implementation
 is authorized by this readiness document.
+
+2026-10-30: Start with docs/first-live-check.md. Offline readiness checker is available; current local check found no key and no recording. No live call has run.

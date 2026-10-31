@@ -1,4 +1,7 @@
 .git
+.aws
+.codex
+.agents
 .venv
 .env
 .env.*
@@ -10,3 +13,9 @@ frontend/dist
 **/.ruff_cache
 eval/cache
 eval/corpus
+Agent1
+Agent2
+Agent_Keypad
+Responses_Agent1
+frontend/test-results
+frontend/playwright-report
