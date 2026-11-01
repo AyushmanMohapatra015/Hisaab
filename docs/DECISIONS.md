@@ -1,5 +1,9 @@
 # Decisions
 
+2026-11-02: Automate repeatable local deployment checks behind one Windows
+launcher. Keep resource creation, cost review and live-speech authorization
+explicit; a passing local check must not imply cloud or device acceptance.
+
 2026-11-02: Keep the repository private after security review. Do not automatically merge eight major Dependabot PRs: #7 fails npm peer resolution with Vite 7, #5 leaves 10 PWA advisories, and CI omits native PDF/browser acceptance for several upgrades. Enabled Dependabot vulnerability alerts. No history rewrite for cosmetic removal of old agent uploads.
 
 2026-10-31: Use MIT for project code and project-authored documentation after

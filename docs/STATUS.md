@@ -1,5 +1,10 @@
 # Hisaab status — 2026-10-31
 
+2026-11-02: Added Prepare-Deployment.cmd and scripts/prepare_deployment.py for
+one-command local tests/lint/offline smoke/frontend build. Human steps condensed
+in docs/DEPLOYMENT_QUICKSTART.md. No cloud resources or live calls created;
+billing, media publication rights, cloud persistence and phone checks remain.
+
 2026-11-02: Private-repo release audit: verified Gitleaks scan of 47 commits found no leaks; wider 535-blob scan classified earlier test-key hits as test assignments. OSV Python audit: 62 distributions, zero known vulnerabilities. npm: 10 PWA build-chain findings, zero production findings; PR #5 does not fix them. All eight Dependabot PRs reviewed, none merged. Dependabot alerts enabled (3 build-chain alerts); private-plan secret scanning unavailable. Media rights and public-release controls remain gates. See PUBLIC_RELEASE_REVIEW.md.
 
 2026-10-31: Owner delegated license choice. Added MIT for project code and

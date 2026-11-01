@@ -49,6 +49,10 @@ Open `http://localhost:8000` for the landing page or `http://localhost:8000/app/
 
 ## Verify offline
 
+For all local deployment checks together, double-click `Prepare-Deployment.cmd`
+on Windows or run `.venv/Scripts/python.exe scripts/prepare_deployment.py`.
+Then follow the [deployment quickstart](docs/DEPLOYMENT_QUICKSTART.md).
+
 ```powershell
 New-Item -ItemType Directory -Path data -Force
 .venv/Scripts/python.exe -m pytest backend/tests -q --basetemp=data/pytest-local
