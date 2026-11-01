@@ -1,5 +1,7 @@
 # Hisaab status — 2026-10-31
 
+2026-11-02: Private-repo release audit: verified Gitleaks scan of 47 commits found no leaks; wider 535-blob scan classified earlier test-key hits as test assignments. OSV Python audit: 62 distributions, zero known vulnerabilities. npm: 10 PWA build-chain findings, zero production findings; PR #5 does not fix them. All eight Dependabot PRs reviewed, none merged. Dependabot alerts enabled (3 build-chain alerts); private-plan secret scanning unavailable. Media rights and public-release controls remain gates. See PUBLIC_RELEASE_REVIEW.md.
+
 2026-10-31: Owner delegated license choice. Added MIT for project code and
 project-authored documentation using the configured GitHub account name;
 landing image/video are excluded pending their own reuse terms. Public-release
