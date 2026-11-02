@@ -281,6 +281,11 @@ warning and Windows symlink skips remain; these are not live speech measurements
 2026-10-30: First live validation used exactly one STT attempt with persistent cap 1, no retries or TTS. Preserve the observed parser failure rather than changing the human query truth. Fix balance-query phrase coverage offline before expanding live checks. Keep v2.5 default; one sample is insufficient for accuracy or model comparisons.
 
 
+2026-11-02 P2: Keep the established paper/charcoal/terracotta visual system and
+make small readability/surface refinements before the interview. Label the
+landing illustration as an example and its action as a state preview. Preserve
+existing ledger confirmation, media controls and reduced-motion behavior.
+
 2026-11-02: For the Thursday local interview demo, preserve the 6-attempt live
 usage ledger and add only the owner's explicitly authorized 20 HTTP attempts
 (STT, TTS and retries), for a cumulative cap of 26. Use localhost-only live and

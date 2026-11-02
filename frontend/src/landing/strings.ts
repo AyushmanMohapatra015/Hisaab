@@ -75,7 +75,7 @@ export const landingStrings = {
     spokenLabel: 'Spoken in Hindi',
     phraseHi: 'आज शर्मा जी के यहाँ काम किया, पाँच सौ दिहाड़ी, दो सौ मिले।',
     employerValueHi: 'शर्मा जी',
-    employerMeta: 'Employer · Today',
+    employerMeta: 'Example employer',
     stepLabels: {
       speak: 'Speak',
       review: 'Review',
@@ -88,7 +88,7 @@ export const landingStrings = {
     ] as const satisfies readonly ReviewAmountRow[],
     statusDraft: 'Draft · not saved',
     statusSaved: 'Example confirmed',
-    confirmButton: 'Confirm example entry',
+    confirmButton: 'Show confirmed state',
     resetButton: 'Reset example',
     disclaimer: 'Example only — no account data is changed.',
     liveAnnouncementDraft: 'Illustrative example reset to draft. Waiting for confirmation.',

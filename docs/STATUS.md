@@ -1,5 +1,13 @@
 # Hisaab status — 2026-10-31
 
+2026-11-02 P2: Conservative visual polish: consistent solid empty-state surface,
+quieter onboarding border, readable eyebrow labels and coherent employer-row
+hover. Landing example now labels its employer as fictional and uses “Show
+confirmed state” to distinguish the illustration from a real ledger save.
+Frontend/PWA build and 28 desktop/phone-sized landing/English browser cases pass.
+Updated mock preview runs localhost-only on 8029, budget zero; no paid calls.
+Changes are cosmetic/copy only; no financial or API behavior changed.
+
 2026-11-02: Prepared the Thursday local interview demo handoff in
 docs/THURSDAY_LOCAL_DEMO_HANDOFF.md. Two isolated localhost Docker Compose
 setups provide mock rehearsal and capped live speech. Owner authorized 20

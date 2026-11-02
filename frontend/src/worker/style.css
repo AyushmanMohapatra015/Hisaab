@@ -78,7 +78,7 @@ h1 { font-size: clamp(28px, 4vw, 32px); line-height: 1.3; font-weight: 650; lett
 h2 { font-size: 18px; line-height: 1.55; font-weight: 650; margin: 0; }
 h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--accent); }
 p { margin: 12px 0; }
-.eyebrow { font-size: 12px; color: var(--muted); margin: 0 0 6px; }
+.eyebrow { font-size: 14px; color: var(--muted); margin: 0 0 6px; }
 .screen-heading { margin-bottom:26px; }
 .screen-heading h1 { margin-bottom:0; }
 .hint { color: var(--muted); font-size: 14px; line-height: 1.65; margin: 8px 0 16px; }
@@ -95,7 +95,9 @@ p { margin: 12px 0; }
 .section-heading>span { font: 500 14px system-ui; color: var(--muted); }
 .employer-list { border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); overflow: hidden; }
 .employer { display: flex; align-items: center; width: 100%; gap: 14px; text-align: left;
-  border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; padding: 20px; }
+  border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; padding: 20px;
+  transition: background-color 160ms ease; }
+.employer:hover:not(:disabled) { background: #f3efe7; border-color: var(--rule); }
 .employer:last-child { border-bottom: 0; }
 .employer:focus-visible { outline-offset:-3px; }
 .avatar { display: grid; place-items: center; width: 42px; height: 46px; flex-shrink: 0;
@@ -105,7 +107,7 @@ p { margin: 12px 0; }
 .employer small { display: block; color: var(--muted); font-size: 14px; font-weight: 400; margin-top: 3px; }
 .amount { text-align: right; margin-left: auto; flex-shrink: 0; font: 600 21px/1.5 system-ui; font-variant-numeric: tabular-nums; }
 .amount small { font-family: system-ui, "Nirmala UI", sans-serif; }
-.empty { padding: 32px 28px; margin-top: 18px; border: 1px dashed #d0c7b8; background: transparent; border-radius: 10px; }
+.empty { padding: 32px 28px; margin-top: 18px; border: 1px solid var(--rule); background: var(--paper); border-radius: 10px; }
 .empty-mark { display:grid; place-items:center; color:var(--accent); width:44px; height:44px; background:#eee7db; border-radius:10px; }
 .empty h2 { margin-top: 10px; }
 .empty p { color: var(--muted); font-size: 16px; max-width: 34ch; }
@@ -152,7 +154,7 @@ footer small { display: block; color: var(--muted); font-size: 14px; margin-top:
 .voice-example summary { cursor: pointer; min-height: 44px; align-content: center; color: var(--accent); }
 .voice-example p { line-height: 1.75; }
 .voice-example p[lang=en] { color: var(--muted); font-size: 13px; }
-.welcome { max-width: 620px; margin: 28px auto 40px; padding: 36px; border: 1px solid var(--rule); border-top: 3px solid #a16848; border-radius: 10px; background: var(--paper); }
+.welcome { max-width: 620px; margin: 28px auto 40px; padding: 36px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); }
 .welcome h1 { font-size: 38px; margin-bottom: 20px; }
 .welcome p { color: #575a50; }
 .welcome label { display: block; font-size: 14px; margin: 26px 0 8px; }
