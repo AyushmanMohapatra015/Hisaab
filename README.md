@@ -55,6 +55,8 @@ Open `http://localhost:8000` for the landing page or `http://localhost:8000/app/
 For all local deployment checks together, double-click `Prepare-Deployment.cmd`
 on Windows or run `.venv/Scripts/python.exe scripts/prepare_deployment.py`.
 Then follow the [deployment quickstart](docs/DEPLOYMENT_QUICKSTART.md).
+For a local laptop interview without deployment, use the
+[Thursday demo handoff](docs/THURSDAY_LOCAL_DEMO_HANDOFF.md).
 
 ```powershell
 New-Item -ItemType Directory -Path data -Force

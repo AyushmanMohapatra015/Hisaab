@@ -1,0 +1,22 @@
+name: hisaab-thursday-practice
+services:
+  hisaab:
+    image: hisaab:thursday-practice
+    build: .
+    ports:
+      - "127.0.0.1:8029:8000"
+    environment:
+      GNANI_MOCK: "1"
+      GNANI_API_KEY: ""
+      CREDIT_CALL_BUDGET: "0"
+      CONFIRM_BY_VOICE: "0"
+      STT_DUAL_PASS: "0"
+      LLM_PROVIDER: none
+      DATA_DIR: /data
+      DB_URL: sqlite:////data/practice-demo.db
+      DEMO_ACCESS_CODE: ""
+    volumes:
+      - hisaab-thursday-practice-data:/data
+    restart: "no"
+volumes:
+  hisaab-thursday-practice-data:

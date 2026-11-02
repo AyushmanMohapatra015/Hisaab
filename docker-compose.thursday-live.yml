@@ -1,0 +1,28 @@
+name: hisaab-thursday-live
+services:
+  hisaab:
+    image: hisaab:thursday-live
+    build: .
+    ports:
+      - "127.0.0.1:8030:8000"
+    environment:
+      GNANI_MOCK: "0"
+      GNANI_API_KEY: ${GNANI_API_KEY:?Set GNANI_API_KEY privately in .env first}
+      CREDIT_CALL_BUDGET: "26"
+      CONFIRM_BY_VOICE: "0"
+      STT_DUAL_PASS: "0"
+      STT_MODEL: prisma-v2.5
+      STT_LANGUAGE: hi-IN
+      TTS_MODEL: timbre-v3.0
+      TTS_VOICE: Shivani
+      TTS_LANGUAGE: hi-IN
+      TTS_CONTAINER: wav
+      LLM_PROVIDER: none
+      DATA_DIR: /data
+      DB_URL: sqlite:////data/demo-thursday-20261105.db
+      DEMO_ACCESS_CODE: ""
+    volumes:
+      - type: bind
+        source: ./data/live-check
+        target: /data
+    restart: "no"

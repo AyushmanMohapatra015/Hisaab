@@ -281,6 +281,13 @@ warning and Windows symlink skips remain; these are not live speech measurements
 2026-10-30: First live validation used exactly one STT attempt with persistent cap 1, no retries or TTS. Preserve the observed parser failure rather than changing the human query truth. Fix balance-query phrase coverage offline before expanding live checks. Keep v2.5 default; one sample is insufficient for accuracy or model comparisons.
 
 
+2026-11-02: For the Thursday local interview demo, preserve the 6-attempt live
+usage ledger and add only the owner's explicitly authorized 20 HTTP attempts
+(STT, TTS and retries), for a cumulative cap of 26. Use localhost-only live and
+mock Compose services with separate fictional ledger databases. Reject a live
+startup when the original usage.db is missing or accounting/configuration fails.
+No provider calls are made by setup/preflight; demo acceptance is still human.
+
 2026-10-30 P0: Extend deterministic balance-query recognition to bounded Hindi
 singular/plural quantifiers with optional money nouns. Keep exact owned employer
 resolution and missing-employer clarification. Add query vocabulary to employer

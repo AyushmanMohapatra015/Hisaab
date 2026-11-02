@@ -1,5 +1,17 @@
 # Hisaab status — 2026-10-31
 
+2026-11-02: Prepared the Thursday local interview demo handoff in
+docs/THURSDAY_LOCAL_DEMO_HANDOFF.md. Two isolated localhost Docker Compose
+setups provide mock rehearsal and capped live speech. Owner authorized 20
+additional Gnani HTTP attempts including retries, on top of 6 already used:
+cumulative cap 26. Live service mounts the existing usage.db and uses a new
+fictional ledger. No provider calls made during preparation. Preflight verifies
+the usage counter, secret presence and safety configuration without showing the
+secret. Actual Thursday live, device/audio and provider behavior remain human
+checks; no deployment required for laptop screen share. Focused backend tests
+31 passed; practice Docker image built, localhost health returned mock=true and
+budget=0, and the container was stopped. Live provider flow was not started.
+
 2026-11-02: Created docs/HISAAB_MASTER_HANDOFF.md as the durable product, source,
 workflow, operations, evidence and limitations map. Local private handoff copies
 and source/history backup package are under ignored data/handoff-20261102/.
