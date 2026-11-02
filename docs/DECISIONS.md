@@ -1,5 +1,10 @@
 # Decisions
 
+2026-11-02: Preserve a self-contained master handoff plus private offline source,
+Git-history and interview-note copies. Clearly distinguish code backup from
+runtime/secret recovery, dated measurements from claims, and proposals from
+implemented features; never include actual tokens or provider keys.
+
 2026-11-02: Automate repeatable local deployment checks behind one Windows
 launcher. Keep resource creation, cost review and live-speech authorization
 explicit; a passing local check must not imply cloud or device acceptance.

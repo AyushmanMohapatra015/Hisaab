@@ -1,5 +1,11 @@
 # Hisaab status — 2026-10-31
 
+2026-11-02: Created docs/HISAAB_MASTER_HANDOFF.md as the durable product, source,
+workflow, operations, evidence and limitations map. Local private handoff copies
+and source/history backup package are under ignored data/handoff-20261102/.
+Runtime ledgers, media, tokens and secrets require a separate private backup;
+source packaging does not capture them. No application behavior changed.
+
 2026-11-02: Added Prepare-Deployment.cmd and scripts/prepare_deployment.py for
 one-command local tests/lint/offline smoke/frontend build. Human steps condensed
 in docs/DEPLOYMENT_QUICKSTART.md. No cloud resources or live calls created;

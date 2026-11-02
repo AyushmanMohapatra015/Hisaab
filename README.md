@@ -8,6 +8,9 @@ New or uncertain employer names require their own acknowledgement before the ful
 
 ## Security and public contributions
 
+For a full project, architecture and recovery overview, read the
+[master handoff](docs/HISAAB_MASTER_HANDOFF.md).
+
 Use fictional records and the default mock mode. See [SECURITY.md](SECURITY.md)
 for private reporting and deployment precautions. External review packets and
 personal interview notes stay local. The project code and project-authored
