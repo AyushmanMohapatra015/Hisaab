@@ -2,6 +2,8 @@
 
 **बोल दो, हिसाब पक्का।** A Hindi voice wage ledger for daily-wage workers. Gnani Prisma v2.5 transcribes an utterance; deterministic rules extract work and payments; Timbre v3.0 reads the proposed entry back. An explicit yes commits it atomically. Undo adds a VOID, preserving the original record.
 
+For a concise overview of the problem, workflow, safeguards and technology, see the [one-page solution pitch](docs/SOLUTION_PITCH.md).
+
 Built from the [build brief](<Hisaab Build Plan and Agent Brief.md>): English/Hindi interface, staged confirmations, numeric fallback, employer ledgers, native Hindi PDF statements and monthly image summaries. Local container recovery and PDF download have been verified. Broader speech, physical-device and real-user acceptance remain; deployment is deferred until the end. See [implementation status](docs/STATUS.md) and the [acceptance runbook](docs/ACCEPTANCE_RUNBOOK.md).
 
 New or uncertain employer names require their own acknowledgement before the full entry read-back and a separate final save confirmation. Existing resolved employers go directly to the read-back. See [employer resolution and consent](docs/changes/employer-resolution.md).
